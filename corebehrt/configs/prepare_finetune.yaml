@@ -6,7 +6,7 @@ paths:
 ## INPUTS
   features: ./outputs/features
   tokenized: ./outputs/tokenized
-  cohort: ./outputs/cohort # path to cohort directory
+  cohort: ./outputs/cohort/finetune/ # path to cohort directory
   outcomes: ./outputs/outcomes
   outcome: TEST_OUTCOME.csv
 
