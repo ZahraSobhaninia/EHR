@@ -4,13 +4,13 @@ logging:
 
 paths:
 ## INPUTS
- # features: 'researcher_data:Zahra/032026/CoreBehrt_OOT/MDP/0_CreateData/features'
- # tokenized: 'researcher_data:Zahra/032026/CoreBehrt_OOT/MDP/0_CreateData/tokenized'
+  #features: 'researcher_data:Zahra/032026/CoreBehrt_OOT/MDPS/0_CreateData/features'
+  #tokenized: 'researcher_data:Zahra/032026/CoreBehrt_OOT/MDPS/0_CreateData/tokenized'
 
    
- # cohort: "researcher_data:Zahra/032026/CoreBehrt_OOT/MDP/3_Holdout/ARF/Data/SelectCohort"
-   # "researcher_data:Zahra/CoreBehrt/MDP/4_Evaluate/Data/SelectCohort/Mortality/811" # path to cohort directory
- # outcomes: 'researcher_data:Zahra/032026/CoreBehrt_OOT/CreateOutcome_Holdout/ARF'
+  #cohort: "researcher_data:Zahra/032026/CoreBehrt_OOT/MDPS/3_Holdout/Mortality/Data/SelectCohort"
+  
+  #outcomes: 'researcher_data:Zahra/032026/CoreBehrt_OOT/CreateOutcome_Holdout/Mortality'
   outcome: outcome.csv
 
 ## OUTPUTS
