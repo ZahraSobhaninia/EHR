@@ -3,10 +3,10 @@ logging:
   path: ./outputs/logs
 
 paths:
-  data: ./example_data/correlated_MEDS_data
+  data: "azureml://datastores/researcher_data/paths/Zahra/022026/CoreBehrt_CV/MDPS/0_CreateData/tokenized"
   splits: [ train, tuning, held_out ] # Optional, defaults to take all splits in data directory
-  outcomes: ./outputs/outcomes/
-  features: ./outputs/features/
+  outcomes: "azureml://datastores/researcher_data/paths/uffe.dalgas/FINAL/MDPS/1_Outcomes/outcomes"
+  features: "azureml://datastores/researcher_data/paths/uffe.dalgas/FINAL/MDPS/1_Outcomes/features"
 
 outcomes:
   TEST_OUTCOME:
