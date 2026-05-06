@@ -17,7 +17,6 @@ from corebehrt.constants.paths import (
     XGBOOST_CFG,
 )
 from corebehrt.functional.setup.checks import check_categories
-from corebehrt.modules.cohort_handling import outcomes
 from corebehrt.modules.setup.config import Config, load_config
 
 logger = logging.getLogger(__name__)  # Get the logger for this module
@@ -326,15 +325,21 @@ class DirectoryPreparer:
         ##   Files outcome and exposure must be set.
         ##   If outcomes (directory) is set, it is added
         ##   as path-prefix to outcome and exposure
+    #    if outcomes := self.cfg.paths.get("outcomes", False):
+    #        self.cfg.paths.outcome = join(outcomes, self.cfg.paths.get("outcome", ""))
+    #        if exposure := self.cfg.paths.get("exposure", False):
+    #            self.cfg.paths.exposure = join(outcomes, exposure)
 
-        if outcomes := self.cfg.paths.get("outcomes", False):
-            if isinstance(outcomes, list):
-                pass
-            else:
+    #    self.check_file("outcome")
+    #    if self.cfg.paths.get("exposure", False):
+    #        self.check_file("exposure")
+##
+        mode = self.cfg.get("mode", "single_task")
+        if mode != "multi_task":
+            if outcomes := self.cfg.paths.get("outcomes", False):
                 self.cfg.paths.outcome = join(outcomes, self.cfg.paths.get("outcome", ""))
                 if exposure := self.cfg.paths.get("exposure", False):
                     self.cfg.paths.exposure = join(outcomes, exposure)
-        if not isinstance(self.cfg.paths.get("outcomes", ""), list):
             self.check_file("outcome")
             if self.cfg.paths.get("exposure", False):
                 self.check_file("exposure")
@@ -370,27 +375,19 @@ class DirectoryPreparer:
         self.check_directory("cohort")
 
         # If "outcome" is set, check that it exists.
-        if outcome := self.cfg.paths.get("outcome", False):
-            # If "outcomes" is also set, use as prefix
-##
-            if outcomes := self.cfg.paths.get("outcomes", False):       
-                 #  multi-task: outcomes is a list 
-                if isinstance(outcomes, list):
-                    pass  
-                else:
-                # single-task: 
-                    self.cfg.paths.outcome = join(outcomes, self.cfg.paths.get("outcome", ""))
-                    if exposure := self.cfg.paths.get("exposure", False):
-                        self.cfg.paths.exposure = join(outcomes, exposure)
-
-   
-            if not isinstance(self.cfg.paths.get("outcomes", ""), list):
+      #   if outcome := self.cfg.paths.get("outcome", False):
+        #     # If "outcomes" is also set, use as prefix
+      #       if outcomes := self.cfg.paths.get("outcomes", False):
+        #         self.cfg.paths.outcome = join(outcomes, outcome)
+        #     self.check_file("outcome")
+ #
+        mode = self.cfg.get("mode", "single_task")
+        if mode != "multi_task":
+            if outcome := self.cfg.paths.get("outcome", False):
+                if outcomes := self.cfg.paths.get("outcomes", False):
+                    self.cfg.paths.outcome = join(outcomes, outcome)
                 self.check_file("outcome")
-                if self.cfg.paths.get("exposure", False):
-                    self.check_file("exposure")
-
-##
-
+                
         self.create_directory("prepared_data", clear=True)
         if name is None:
             self.write_config("prepared_data", name=PREPARE_FINETUNE_CFG)
@@ -398,8 +395,6 @@ class DirectoryPreparer:
             # If name is given, use it as config name
             self.write_config("prepared_data", name=name)
         self.write_config("prepared_data", source="features", name=DATA_CFG)
-
-
 
     def setup_finetune(self) -> None:
         """
