@@ -6,14 +6,13 @@ mode: multi_task
 
 paths:
   features: "./outputs/run1/features"
-  initial_pids: "./outputs/run1/tokenized/pids_tuning.pt"
   outcomes: "./example_data/outcomes/multi"
   outcome_names:
     - Mortality
     - ARF
   exposure: "exposure.csv"
   outcome: "outcome.csv"
-  cohort: "./outputs/run1/cv_multi/cohort"
+  cohort: "./outputs/cv_multi/cohort"
 
 selection:
   exclude_prior_outcomes: true
