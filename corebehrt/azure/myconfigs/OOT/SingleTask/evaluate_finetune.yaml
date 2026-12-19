@@ -4,15 +4,17 @@ logging:
 
 mode: single_task
 
-#UNPREADM
-#SSSI
-paths:
-  model: "researcher_data:Zahra/062026/CoreBehrt_OOT/MDPS/2_Finetune/SSSI/UniversalModel_1/05"         #UniversalModel
-  folds_dir: "researcher_data:Zahra/062026/CoreBehrt_OOT/MDPS/2_Finetune/SSSI/Data/Finetunedata"  
-  test_data_dir:  "researcher_data:Zahra/062026/CoreBehrt_OOT/MDPS/3_Holdout/SSSI/Data/Holdout_Data"  
-  run_name: "evaluate"
 
-  predictions: "researcher_data:Zahra/062026/CoreBehrt_OOT/MDPS/3_Holdout/SSSI/Predictions/UniversalModel_1/05"
+
+
+paths:
+ # model: "researcher_data:Zahra/062026/CoreBehrt_OOT/MDPS/2_Finetune/PPRUNPREADM/UniversalModel_1/04"
+  model: "researcher_data:Zahra/112026/CoreBehrt_OOT/MDPS/2_Finetune/DVT/UniversalModel/05"   #UniversalModel
+  folds_dir: "researcher_data:Zahra/112026/CoreBehrt_OOT/MDPS/2_Finetune/DVT/Data/Finetunedata"
+  test_data_dir: "researcher_data:Zahra/112026/CoreBehrt_OOT/MDPS/3_Holdout/DVT/Data/Holdout_Data"
+  run_name: "evaluate"
+  predictions: "researcher_data:Zahra/112026/CoreBehrt_OOT/MDPS/3_Holdout/DVT/Predictions/UniversalModel/05"
+
 
 test_batch_size: 128
 
@@ -21,20 +23,20 @@ return_embeddings: True
 #explainability:
 #  enabled: true
 #  methods:
-#    shap: true
-#    gru_attention: false
+#    partition_shap: true
 #  shap:
+#    max_evals: 100
+#    background_samples: 200
+#    explain_negative_samples: 200
 #    explain_all_positives: true
-#    explain_negative_samples: 153
-
+#    max_patients: 500
 
 metrics:
-  roc_auc: 
+  roc_auc:
     _target_: sklearn.metrics.roc_auc_score
-  pr_auc: 
+  pr_auc:
     _target_: sklearn.metrics.average_precision_score
 
-save_info: 
-  sequence_length: 
+save_info:
+  sequence_length:
     _target_: corebehrt.main.helper.evaluate_finetune.get_sequence_length
-

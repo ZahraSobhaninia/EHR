@@ -1,0 +1,184 @@
+logging:
+  level: INFO
+  path: ./outputs/logs
+
+mode: multi_task
+
+paths:
+  prepared_data: 'researcher_data:Zahra/102026/CoreBehrt_OOT/MultiTask_21/MDPS/2_Finetune/Data/PrepareData'
+  pretrain_model: 'researcher_data:Zahra/052026/CoreBehrt_OOT/MDPS/1_Pretrain/Model'
+  model: 'researcher_data:Zahra/102026/CoreBehrt_OOT/MultiTask_21/MDPS/2_Finetune/Base_Freeze/01'
+
+evaluate: false
+
+tasks:
+  - Mortality
+  - ARF
+  - Bleed
+  - PRI
+  - UNPREADM
+  - SSSI
+  - PNEUMONIA
+  - SEPSIS
+  - UTI
+  - SEPSHOCK
+  - UNPREOP
+  - PPRUNPREADM
+  - PPRUNPREOP
+  - OSSI
+  - PE
+  - DSSI
+  - DVT
+  - STROKE
+  - MI
+  - WOUND
+  - CAR
+
+#pos_weights:
+#  Mortality: 86.3
+#  ARF: 527.0
+#  Bleed: 38.1
+#  PRI: 441.9
+#  UNPREADM: 32.3
+#  SSSI: 85.0
+#  PNEUMONIA: 63.1
+#  SEPSIS: 164.4
+#  UTI: 48.8
+#  SEPSHOCK: 306.6
+#  UNPREOP: 66.6
+#  PPRUNPREADM: 31.8
+#  PPRUNPREOP: 34.5
+#  OSSI: 366.8
+#  PE: 421.6
+#  DSSI: 3166.0
+#  DVT: 39.2
+#  STROKE: 106.5
+#  MI: 196.5
+#  WOUND: 920.4
+#  CAR: 27.5
+
+
+# sqrt(neg/pos)
+
+pos_weights:
+  Mortality: 9.3
+  ARF: 22.9
+  Bleed: 6.2
+  PRI: 21.0
+  UNPREADM: 5.7
+  SSSI: 9.2
+  PNEUMONIA: 7.9
+  SEPSIS: 12.8
+  UTI: 7.0
+  SEPSHOCK: 17.5
+  UNPREOP: 8.2
+  PPRUNPREADM: 5.6
+  PPRUNPREOP: 5.9
+  OSSI: 19.1
+  PE: 20.5
+  DSSI: 65.3
+  DVT: 6.3
+  STROKE: 10.3
+  MI: 14.0
+  WOUND: 30.3
+  CAR: 5.2
+
+model:
+  use_relation: false
+  aug_consistency_weight: 0.0
+  adapter_tasks: []    #adaptor
+#model: {}
+  
+#model:
+#  aug_consistency_threshold: 0.0005
+#  aug_consistency_weight: 0.1
+#  aug_mask_ratio: 0.15
+#  task_prevalences:
+#    DSSI: 0.000316
+
+#model:
+#  aug_consistency_threshold: 0.003   
+#  aug_consistency_weight: 1.0
+#  aug_mask_ratio: 0.30
+#  task_prevalences:
+#    DSSI: 0.000316
+#    WOUND: 0.001086
+#    PE: 0.002372
+#    OSSI: 0.002726
+#    ARF: 0.001895
+#    PRI: 0.002261
+
+
+
+
+#  adapter_tasks: [CAR, Bleed, PPRUNPREOP]
+#  adapter_bottleneck_dim: 64
+#  adapter_ortho_weight: 0.01
+#  aug_consistency_threshold: 0.05
+#  aug_consistency_weight: 0.1
+#  aug_mask_ratio: 0.15
+
+trainer_args:
+  loss_function: null
+    #_target_: corebehrt.modules.trainer.losses.FocalLoss
+    #alpha: 0.98
+    #gamma: 1.0
+    #use_pos_weight: true
+    
+  sampler_function: 
+    _target_: corebehrt.modules.trainer.utils.Sampling.inverse_sqrt
+  
+  save_representations: true
+  save_labels: true
+  representation_types: ["mean", "cls", "max", "last"]
+  task: finetune
+
+  batch_size: 128
+  val_batch_size: 256
+  effective_batch_size: 512
+  epochs: 30
+  info: true
+  gradient_clip:
+    clip_value: 1
+  shuffle: true
+  checkpoint_frequency: 1000
+  early_stopping: 15
+  #stopping_criterion: roc_auc
+  stopping_criterion: mean_roc_auc
+  n_layers_to_freeze: 6 #3
+  unfreeze_on_plateau: false #true
+  unfreeze_at_epoch: null #7
+  plateau_threshold: 0.003
+  reset_patience_after_unfreeze: false #true
+
+
+optimizer:
+  lr: 1e-5
+  eps: 1e-8
+  weight_decay: 0.001
+
+scheduler:
+  _target_: transformers.get_cosine_schedule_with_warmup
+  num_warmup_steps: 846
+  num_training_steps: 8460
+
+metrics:
+  accuracy:
+    _target_: corebehrt.modules.monitoring.metrics.Accuracy
+    threshold: 0.05
+  roc_auc:
+    _target_: corebehrt.modules.monitoring.metrics.ROC_AUC
+  pr_auc:
+    _target_: corebehrt.modules.monitoring.metrics.PR_AUC
+  precentage_positives:
+    _target_: corebehrt.modules.monitoring.metrics.Percentage_Positives
+  mean_probability:
+    _target_: corebehrt.modules.monitoring.metrics.Mean_Probability
+  true_positives:
+    _target_: corebehrt.modules.monitoring.metrics.True_Positives
+  true_negatives:
+    _target_: corebehrt.modules.monitoring.metrics.True_Negatives
+  false_positives:
+    _target_: corebehrt.modules.monitoring.metrics.False_Positives
+  false_negatives:
+    _target_: corebehrt.modules.monitoring.metrics.False_Negatives

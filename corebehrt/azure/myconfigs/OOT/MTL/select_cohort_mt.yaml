@@ -7,7 +7,8 @@ mode: multi_task
 paths:
   features: 'researcher_data:Zahra/032026/CoreBehrt_OOT/MDPS/0_CreateData/features'
   initial_pids: 'researcher_data:Zahra/032026/CoreBehrt_OOT/MDPS/0_CreateData/tokenized/pids_train.pt'
-  outcomes: 'researcher_data:Zahra/032026/CoreBehrt_OOT/CreateOutcome_Finetune'
+  #outcomes: 'researcher_data:Zahra/062026/CoreBehrt_OOT/CreateOutcome_Finetune'
+  outcomes: 'researcher_data:Zahra/112026/CoreBehrt_OOT/CreateOutcome_Finetune'
   outcome_names:
     - Mortality
     - ARF
@@ -16,11 +17,26 @@ paths:
     - UNPREADM
     - SSSI
     - PNEUMONIA
+    - SEPSIS
+    - UTI
+    - SEPSHOCK
+    - UNPREOP
+    - PPRUNPREADM
+    - PPRUNPREOP
+    - OSSI
+    - PE
+    - DSSI
+    - DVT
+    - STROKE
+    - MI
+    - WOUND
+    - CAR
+
 
   exposure: 'exposure.csv'
   outcome: 'outcome.csv'
-  cohort: 'researcher_data:Zahra/062026/CoreBehrt_OOT/MultiTask_7/MDPS/2_Finetune/Data/SelectCohort'
-
+  #cohort: 'researcher_data:Zahra/102026/CoreBehrt_OOT/MultiTask_21/MDPS/2_Finetune/Data/SelectCohort'
+  cohort: 'researcher_data:Zahra/112026/CoreBehrt_OOT/MultiTask_21/MDPS/2_Finetune/Data/SelectCohort'
 selection:
   exclude_prior_outcomes: true
   exposed_only: true

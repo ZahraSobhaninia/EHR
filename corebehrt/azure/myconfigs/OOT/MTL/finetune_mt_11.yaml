@@ -1,0 +1,110 @@
+logging:
+  level: INFO
+  path: ./outputs/logs
+
+mode: multi_task
+
+paths:
+  prepared_data: 'researcher_data:Zahra/062026/CoreBehrt_OOT/MultiTask_11/MDPS/2_Finetune/Data/PrepareData'
+  pretrain_model: 'researcher_data:Zahra/052026/CoreBehrt_OOT/MDPS/1_Pretrain/Model'
+  model: 'researcher_data:Zahra/062026/CoreBehrt_OOT/MultiTask_11/MDPS/2_Finetune/UniversalModel_1/01'
+
+evaluate: false
+
+tasks:
+  - Mortality
+  - ARF
+  - Bleed
+  - PRI
+  - UNPREADM
+  - SSSI
+  - PNEUMONIA
+  - SEPSIS
+  - UTI
+  - SEPSHOCK
+  - UNPREOP
+
+pos_weights:
+  Mortality: 9.3    # sqrt(86.2)
+  ARF: 22.9         # sqrt(525.8)
+  Bleed: 6.2        # sqrt(38.1)
+  PRI: 21.0         # sqrt(439.5)
+  UNPREADM: 5.7     # sqrt(32.3)
+  SSSI: 9.2         # sqrt(84.9)
+  PNEUMONIA: 7.9    # sqrt(63.1)
+  SEPSIS: 12.8      # sqrt(164.1)
+  UTI: 7.0          # sqrt(48.8)
+  SEPSHOCK: 17.5    # sqrt(305.7)
+  UNPREOP: 8.1      # sqrt(66.4)
+  
+model: {}
+
+trainer_args:
+  save_representations: true
+  save_labels: true
+  representation_types: ["mean", "cls", "max", "last"]
+  task: finetune
+
+  #loss_function: null
+  loss_function:
+    _target_: corebehrt.modules.trainer.losses.FocalLoss
+    alpha: 0.98
+    gamma: 1.0
+    use_pos_weight: true
+
+  #sampler_function:
+  #  _target_: corebehrt.modules.trainer.utils.Sampling.effective_n_samples
+  #  _target_: corebehrt.modules.trainer.utils.Sampling.inverse_sqrt
+
+  #loss_weight_function:
+  #  _target_: corebehrt.modules.trainer.utils.PositiveWeight.effective_n_samples
+
+  batch_size: 128
+  val_batch_size: 256
+  effective_batch_size: 512
+  epochs: 30
+  info: true
+  gradient_clip:
+    clip_value: 1
+  shuffle: true
+  checkpoint_frequency: 1
+  early_stopping: 15
+  stopping_criterion: roc_auc
+
+  # Freezing options
+  n_layers_to_freeze: 3
+  unfreeze_on_plateau: true
+  unfreeze_at_epoch: 7
+  plateau_threshold: 0.003
+  reset_patience_after_unfreeze: true
+
+optimizer:
+  lr: 1e-5
+  eps: 1e-8
+  weight_decay: 0.001
+
+scheduler:
+  _target_: transformers.get_cosine_schedule_with_warmup
+  num_warmup_steps: 849
+  num_training_steps: 8490
+
+metrics:
+  accuracy:
+    _target_: corebehrt.modules.monitoring.metrics.Accuracy
+    threshold: 0.05
+  roc_auc:
+    _target_: corebehrt.modules.monitoring.metrics.ROC_AUC
+  pr_auc:
+    _target_: corebehrt.modules.monitoring.metrics.PR_AUC
+  precentage_positives:
+    _target_: corebehrt.modules.monitoring.metrics.Percentage_Positives
+  mean_probability:
+    _target_: corebehrt.modules.monitoring.metrics.Mean_Probability
+  true_positives:
+    _target_: corebehrt.modules.monitoring.metrics.True_Positives
+  true_negatives:
+    _target_: corebehrt.modules.monitoring.metrics.True_Negatives
+  false_positives:
+    _target_: corebehrt.modules.monitoring.metrics.False_Positives
+  false_negatives:
+    _target_: corebehrt.modules.monitoring.metrics.False_Negatives

@@ -17,7 +17,7 @@ import torch
 import torch.nn as nn
 from transformers import ModernBertModel
 from transformers.models.modernbert.modeling_modernbert import ModernBertPredictionHead
-
+import torch.nn.functional as F
 
 
 
@@ -285,7 +285,7 @@ class CorebehrtForFineTuning(CorebehrtEncoder):
 
     def get_loss(self, hidden_states, labels):
         return self.loss_fct(hidden_states.view(-1), labels.view(-1))
-    
+
 
 class CorebehrtForMultiTaskFineTuning(CorebehrtEncoder):
     """
@@ -294,9 +294,9 @@ class CorebehrtForMultiTaskFineTuning(CorebehrtEncoder):
 
     def __init__(self, config):
         super().__init__(config)
-        
+
         task_names = getattr(config, 'tasks', ['mortality'])
-        
+
         use_relation = getattr(config, 'use_relation', False)
         head_cfg = getattr(config, 'head', {}) or {}
         if use_relation:
@@ -316,7 +316,7 @@ class CorebehrtForMultiTaskFineTuning(CorebehrtEncoder):
                 for task in task_names
             })
             self.use_relation = False
-        
+
         pos_weights = getattr(config, 'pos_weights', {})
         loss_fct_cfg = getattr(config, 'loss_function', None)
 
@@ -338,8 +338,139 @@ class CorebehrtForMultiTaskFineTuning(CorebehrtEncoder):
                 )
                 for task in task_names
             })
+
+        # ← بلوک جدید: خواندن وزن هر تسک برای ترکیب loss نهایی
+        # ---------- لاگ کامل و شفاف از مکانیزم‌های فعال ----------
+        loss_class_name = type(list(self.loss_fcts.values())[0]).__name__
+        logger.info(f"[LOSS CONFIG] Loss function class in use: {loss_class_name}")
+        if loss_class_name == "FocalLoss":
+            sample_loss = list(self.loss_fcts.values())[0]
+            logger.info(f"[LOSS CONFIG] FocalLoss params: alpha={sample_loss.alpha}, gamma={sample_loss.gamma}")
+
         
         self.task_names = task_names
+        self.task_loss_weights = getattr(config, 'task_loss_weights', {})
+        logger.info(f"[LOSS CONFIG] task_loss_weights: {self.task_loss_weights}")
+         # --- Augmentation Consistency ---
+        self.aug_consistency_threshold = getattr(config, 'aug_consistency_threshold', 0.0005)  # ← اول threshold
+        task_prevalences = getattr(config, 'task_prevalences', {})
+        self.rare_tasks = {
+            task for task in task_names
+            if task_prevalences.get(task, 1.0) < self.aug_consistency_threshold  # ← حالا درسته
+        }
+        logger.info(f"[AUG CONSISTENCY] rare_tasks identified: {self.rare_tasks}")
+
+        self.aug_consistency_weight = getattr(config, 'aug_consistency_weight', 0.1)
+        self.aug_mask_ratio = getattr(config, 'aug_mask_ratio', 0.15)
+        # projection head: CLS embedding → compact space برای MSE
+        self.aug_proj = nn.Linear(config.hidden_size, config.hidden_size)
+        logger.info(
+            f"[AUG CONSISTENCY] threshold={self.aug_consistency_threshold}, "
+            f"weight={self.aug_consistency_weight}, mask_ratio={self.aug_mask_ratio}"
+        )
+        self.adapter_tasks = getattr(config, 'adapter_tasks', [])
+        self.adapter_bottleneck_dim = getattr(config, 'adapter_bottleneck_dim', 64)
+        self.adapter_ortho_weight = getattr(config, 'adapter_ortho_weight', 0.01)
+
+        self.adapters = nn.ModuleDict({
+            task: nn.Sequential(
+                nn.Linear(config.hidden_size, self.adapter_bottleneck_dim),
+                nn.Tanh(),
+                nn.Linear(self.adapter_bottleneck_dim, config.hidden_size),
+            )
+            for task in self.adapter_tasks
+            if task in self.task_names
+        })
+
+        logger.info(
+        f"[ADAPTER] Tasks with adapters: {list(self.adapters.keys())}, "
+        f"bottleneck_dim={self.adapter_bottleneck_dim}, "
+        f"ortho_weight={self.adapter_ortho_weight}"
+    )
+
+    
+    def _augment_batch(self, batch: dict) -> dict:
+       
+        aug_batch = {k: v.clone() if isinstance(v, torch.Tensor) else v
+                     for k, v in batch.items()}
+
+        concepts = aug_batch[CONCEPT_FEAT]  # (B, L)
+        pad_id = DEFAULT_VOCABULARY[PAD_TOKEN]
+
+        # فقط non-padding positions رو mask کن
+        non_pad_mask = (concepts != pad_id)  # (B, L)
+
+        # رندوم mask با احتمال aug_mask_ratio
+        rand = torch.rand_like(concepts.float())
+        mask = (rand < self.aug_mask_ratio) & non_pad_mask
+
+        # mask token = pad_id (ساده‌ترین روش)
+        aug_batch[CONCEPT_FEAT] = concepts.masked_fill(mask, pad_id)
+
+        # attention_mask هم باید آپدیت بشه
+        if ATTENTION_MASK in aug_batch:
+            aug_batch[ATTENTION_MASK] = aug_batch[ATTENTION_MASK] * (~mask).float()
+
+        return aug_batch
+
+    def _get_cls_embedding(self, sequence_output: torch.Tensor) -> torch.Tensor:
+        """CLS token (position 0) رو برمی‌گردونه."""
+        return self.aug_proj(sequence_output[:, 0, :])  # (B, H)
+
+    def _compute_aug_consistency_loss(
+        self,
+        batch: dict,
+        labels: torch.Tensor,
+        sequence_output: torch.Tensor,
+    ) -> torch.Tensor:
+        """
+        برای task‌هایی که prevalence < threshold هستن،
+        MSE بین CLS embedding اصلی و masked رو حساب می‌کنه.
+        فقط روی positive samples اعمال میشه.
+        """
+        aug_loss = torch.tensor(0.0, device=sequence_output.device)
+        n_rare_tasks = 0
+                    # augmented forward pass
+        aug_batch = self._augment_batch(batch)
+        aug_outputs = super().forward(aug_batch)
+        cls_aug = self._get_cls_embedding(aug_outputs[0])  # (B, H)
+        # CLS embedding اصلی
+        cls_orig = self._get_cls_embedding(sequence_output)  # (B, H)
+
+        for i, task in enumerate(self.task_names):
+            task_labels = labels[:, i]  # (B,)
+            if task not in self.rare_tasks:
+                continue
+
+            # فقط positive samples
+            pos_mask = task_labels == 1
+            if pos_mask.sum() == 0:
+                continue  # هیچ positive‌ای در این batch نیست
+
+            # MSE فقط روی positive samples
+            mse = F.mse_loss(
+            cls_orig[pos_mask],
+            cls_aug[pos_mask],
+            reduction='mean'
+            )
+            aug_loss = aug_loss + mse
+            n_rare_tasks += 1
+
+            logger.debug(
+                f"[AUG CONSISTENCY] task={task}, "
+                f"n_pos={pos_mask.sum().item()}, mse={mse.item():.4f}"
+            )
+
+        if n_rare_tasks > 0:
+            aug_loss = aug_loss / n_rare_tasks
+            logger.info(f"[AUG CONSISTENCY] fired: n_rare_tasks={n_rare_tasks}, avg_mse={aug_loss.item():.4f}"
+            )
+        else:
+            logger.info("[AUG CONSISTENCY] skipped: no positive rare-task samples in this batch")
+
+        return aug_loss
+
+
 
     def forward(self, batch: dict, **kwargs):
         outputs = super().forward(batch, **kwargs)
@@ -356,13 +487,29 @@ class CorebehrtForMultiTaskFineTuning(CorebehrtEncoder):
                         labels[:, i].view(-1)
                     )
                     total_loss += task_loss
+             
+                aug_loss = self._compute_aug_consistency_loss(
+                batch, labels, sequence_output
+                )
+                total_loss = total_loss + self.aug_consistency_weight * aug_loss
                 outputs.loss = total_loss
+
         else:
+            # --- compute adapter outputs once ---
+            cls_orig = sequence_output[:, 0, :]  # (B, H)
+            adapter_outputs = {}
+            for task in self.adapters:
+                adapter_outputs[task] = self.adapters[task](cls_orig) + cls_orig  # residual
+
             all_logits = {}
             for task in self.task_names:
-                all_logits[task] = self.task_heads[task](
-                    sequence_output, batch[ATTENTION_MASK]
-                )
+                if task in adapter_outputs:
+           
+                    adapted_seq = sequence_output.clone()
+                    adapted_seq[:, 0, :] = adapter_outputs[task]
+                    all_logits[task] = self.task_heads[task](adapted_seq, batch[ATTENTION_MASK])
+                else:
+                    all_logits[task] = self.task_heads[task](sequence_output, batch[ATTENTION_MASK])
 
             outputs.logits = torch.stack(
                 [all_logits[task] for task in self.task_names], dim=1
@@ -376,7 +523,45 @@ class CorebehrtForMultiTaskFineTuning(CorebehrtEncoder):
                         all_logits[task].view(-1),
                         labels[:, i].view(-1)
                     )
-                    total_loss += task_loss
+                    task_weight = self.task_loss_weights.get(task, 1.0)
+                    total_loss += task_weight * task_loss
+
+                # Augmentation Consistency
+                aug_loss = self._compute_aug_consistency_loss(
+                    batch, labels, sequence_output
+                )
+                total_loss = total_loss + self.aug_consistency_weight * aug_loss
+
+                        # Orthogonality loss
+                ortho_loss = self._compute_ortho_loss(adapter_outputs)
+                total_loss = total_loss + self.adapter_ortho_weight * ortho_loss
+
+                if self.training and torch.rand(1).item() < 0.01:
+                    logger.debug(
+                        f"[LOSS BREAKDOWN] total={total_loss.item():.4f}, "
+                        f"aug={aug_loss.item():.4f}, "
+                        f"ortho={ortho_loss.item():.4f}"
+                    )
                 outputs.loss = total_loss
 
         return outputs
+
+
+    def _compute_ortho_loss(self, adapter_outputs: dict) -> torch.Tensor:
+        keys = list(adapter_outputs.keys())
+        if len(keys) < 2:
+            return torch.tensor(0.0, device=next(self.parameters()).device)
+        
+        ortho_loss = torch.tensor(0.0, device=next(self.parameters()).device)
+        n_pairs = 0
+        for i in range(len(keys)):
+            for j in range(i + 1, len(keys)):
+                a = F.normalize(adapter_outputs[keys[i]], dim=-1)
+                b = F.normalize(adapter_outputs[keys[j]], dim=-1)
+                cos = (a * b).sum(dim=-1)  # (B,)
+                ortho_loss = ortho_loss + cos.pow(2).mean()
+                n_pairs += 1
+
+        logger.debug(f"[ORTHO LOSS] {ortho_loss.item():.4f} over {n_pairs} pairs")
+        return ortho_loss / max(n_pairs, 1)
+    

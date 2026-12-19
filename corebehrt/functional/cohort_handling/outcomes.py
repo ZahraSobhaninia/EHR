@@ -47,34 +47,24 @@ def get_binary_outcomes(
     return result.astype(int)
 
 ##
+
+
 def get_multitask_binary_outcomes(
-    index_dates: pd.DataFrame,
-    outcomes: pd.DataFrame,  # 'outcome'
-    n_hours_start_follow_up: float = 0,
-    n_hours_end_follow_up: float = None,
+    index_dates,
+    outcomes,
+    n_hours_start_follow_up=0,
+    n_hours_end_follow_up=None,
+    task_names=None,
 ) -> pd.DataFrame:
-    """Get binary outcomes for each patient and each task.
+    if task_names is None:
+        task_names = list(outcomes['outcome'].unique())
     
-    Returns:
-        DataFrame with PID index and one column per outcome task (0 or 1)
-    """
-    task_names = outcomes['outcome'].unique()
-    
-    result = pd.DataFrame(
-        0,
-        index=index_dates[PID_COL].unique(),
-        columns=task_names
-    )
+    result = pd.DataFrame(0, index=index_dates[PID_COL].unique(), columns=task_names)
     
     for task in task_names:
         task_outcomes = outcomes[outcomes['outcome'] == task]
-        binary = get_binary_outcomes(
-            index_dates,
-            task_outcomes,
-            n_hours_start_follow_up,
-            n_hours_end_follow_up,
-        )
+        binary = get_binary_outcomes(index_dates, task_outcomes,
+                                      n_hours_start_follow_up, n_hours_end_follow_up)
         result[task] = binary
     
     return result
-

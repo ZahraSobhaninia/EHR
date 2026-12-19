@@ -7,7 +7,8 @@ paths:
   cohort: "dummy"
   outcomes: "dummy"
   outcome: outcome.csv
-  prepared_data: "researcher_data:Zahra/062026/CoreBehrt_OOT/MDPS/3_Holdout/PNEUMONIA/Data/Holdout_Data"
+  #prepared_data: "researcher_data:Zahra/062026/CoreBehrt_OOT/MDPS/3_Holdout/PPRUNPREADM/Data/Holdout_Data"
+  prepared_data: "researcher_data:Zahra/112026/CoreBehrt_OOT/MDPS/3_Holdout/DVT/Data/Holdout_Data"
 data:
   type: "test"
   test_modes: ["held_out"]

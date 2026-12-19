@@ -9,7 +9,8 @@ paths:
 
   run_name: "evaluate"
 
-  predictions: "researcher_data:Zahra/062026/CoreBehrt_OOT/MDPS/3_Holdout/PNEUMONIA/Predictions/UniversalModel/01"
+  #predictions: "researcher_data:Zahra/062026/CoreBehrt_OOT/MDPS/3_Holdout/PPRUNPREADM/Predictions/UniversalModel/01"
+  predictions: "researcher_data:Zahra/112026/CoreBehrt_OOT/MDPS/3_Holdout/DVT/Predictions/UniversalModel/02"
   
 #UNPREADM
 #SSSI

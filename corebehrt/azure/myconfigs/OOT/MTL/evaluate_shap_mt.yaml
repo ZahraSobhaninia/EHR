@@ -1,0 +1,64 @@
+# evaluate_heldout_mt.yaml
+logging:
+  level: INFO
+  path: ./outputs/logs
+mode: multi_task
+tasks:
+  - Mortality
+  - ARF
+  - Bleed
+  - PRI
+  - UNPREADM
+  - SSSI
+  - PNEUMONIA
+  - SEPSIS
+  - UTI
+  - SEPSHOCK
+  - UNPREOP
+  - PPRUNPREADM
+  - PE
+  - DSSI
+  - PPRUNPREOP
+  - OSSI
+  - DVT
+  - STROKE
+  - MI
+  - WOUND
+  - CAR
+
+
+
+
+paths:
+  model: 'researcher_data:Zahra/102026/CoreBehrt_OOT/MultiTask_21/MDPS/2_Finetune/Base_BCE/04'
+  folds_dir: 'researcher_data:Zahra/102026/CoreBehrt_OOT/MultiTask_21/MDPS/2_Finetune/Data/PrepareData'
+  test_data_dir: 'researcher_data:Zahra/102026/CoreBehrt_OOT/MultiTask_21/MDPS/3_Heldout/Data/PrepareData'
+  predictions: 'researcher_data:Zahra/102026/CoreBehrt_OOT/MultiTask_21/MDPS/3_Heldout/Predictions/Base_BCE_Shap/04'
+  #vocab_path: 'researcher_data:Zahra/062026/CoreBehrt_OOT/MultiTask_21/MDPS/3_Heldout/Data/PrepareData/vocabulary.pt'
+
+#explainability:
+  #enabled: true
+  #methods:
+    #partition_shap: true
+  #shap:
+    #max_evals: 50
+    #background_samples: 10
+    #explain_negative_samples: 5
+    #explain_all_positives: true
+    #max_patients: 10
+explainability:
+  enabled: true
+  methods:
+    partition_shap: true
+  shap:
+    max_evals: 500
+    explain_negative_samples: 50
+    per_task_cap: 50
+
+test_batch_size: 128
+return_embeddings: true
+metrics:
+  roc_auc:
+    _target_: sklearn.metrics.roc_auc_score
+  pr_auc:
+    _target_: sklearn.metrics.average_precision_score

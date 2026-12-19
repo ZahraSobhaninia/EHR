@@ -63,6 +63,8 @@ class Initializer:
                     **self.cfg.model,
                     "tasks": self.cfg.get("tasks", []),
                     "pos_weights": self.cfg.get("pos_weights", {}),
+                    "task_loss_weights": self.cfg.get("task_loss_weights", {}),
+                    "loss_function": self.cfg.trainer_args.get("loss_function", None),
                 }
             else:
                 model_class = CorebehrtForFineTuning

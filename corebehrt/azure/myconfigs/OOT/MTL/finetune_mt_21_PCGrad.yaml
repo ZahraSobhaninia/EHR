@@ -1,0 +1,119 @@
+logging:
+  level: INFO
+  path: ./outputs/logs
+
+mode: multi_task
+
+paths:
+  prepared_data: 'researcher_data:Zahra/062026/CoreBehrt_OOT/MultiTask_21/MDPS/2_Finetune/Data/PrepareData'
+  pretrain_model: 'researcher_data:Zahra/052026/CoreBehrt_OOT/MDPS/1_Pretrain/Model'
+  model: 'researcher_data:Zahra/062026/CoreBehrt_OOT/MultiTask_21/MDPS/2_Finetune/UniversalModel_3/05'
+
+evaluate: false
+
+tasks:
+  - Mortality
+  - ARF
+  - Bleed
+  - PRI
+  - UNPREADM
+  - SSSI
+  - PNEUMONIA
+  - SEPSIS
+  - UTI
+  - SEPSHOCK
+  - UNPREOP
+  - PPRUNPREADM
+  - PPRUNPREOP
+  - CAR
+  - OSSI
+  - PE
+  - DSSI
+  - DVT
+  - STROKE
+  - MI
+  - WOUND
+
+pos_weights:
+  DSSI: 56.3
+  PE: 20.5
+  ARF: 22.9
+  PRI: 21.0
+  WOUND: 30.3
+  OSSI: 19.1
+  SEPSHOCK: 17.5
+  MI: 14.0
+  SEPSIS: 12.8
+  STROKE: 10.3
+  Mortality: 9.3
+  SSSI: 9.2
+  UNPREOP: 8.2
+  PNEUMONIA: 7.9
+  UTI: 7.0
+  DVT: 6.3
+  PPRUNPREOP: 5.9
+  PPRUNPREADM: 5.6
+  Bleed: 6.2
+  UNPREADM: 5.7
+  CAR: 5.2
+
+model: {}
+
+trainer_args:
+  use_pcgrad: true
+  save_representations: true
+  save_labels: true
+  representation_types: ["mean", "cls", "max", "last"]
+  task: finetune
+  loss_function:
+    _target_: corebehrt.modules.trainer.losses.FocalLoss
+    alpha: 0.98
+    gamma: 1.0
+    use_pos_weight: true
+  batch_size: 128
+  val_batch_size: 256
+  effective_batch_size: 512
+  epochs: 30
+  info: true
+  gradient_clip:
+    clip_value: 1
+  shuffle: true
+  checkpoint_frequency: 1
+  early_stopping: 15
+  stopping_criterion: roc_auc
+  n_layers_to_freeze: 3
+  unfreeze_on_plateau: true
+  unfreeze_at_epoch: 7
+  plateau_threshold: 0.003
+  reset_patience_after_unfreeze: true
+
+optimizer:
+  lr: 1e-5
+  eps: 1e-8
+  weight_decay: 0.001
+
+scheduler:
+  _target_: transformers.get_cosine_schedule_with_warmup
+  num_warmup_steps: 846
+  num_training_steps: 8460
+
+metrics:
+  accuracy:
+    _target_: corebehrt.modules.monitoring.metrics.Accuracy
+    threshold: 0.05
+  roc_auc:
+    _target_: corebehrt.modules.monitoring.metrics.ROC_AUC
+  pr_auc:
+    _target_: corebehrt.modules.monitoring.metrics.PR_AUC
+  precentage_positives:
+    _target_: corebehrt.modules.monitoring.metrics.Percentage_Positives
+  mean_probability:
+    _target_: corebehrt.modules.monitoring.metrics.Mean_Probability
+  true_positives:
+    _target_: corebehrt.modules.monitoring.metrics.True_Positives
+  true_negatives:
+    _target_: corebehrt.modules.monitoring.metrics.True_Negatives
+  false_positives:
+    _target_: corebehrt.modules.monitoring.metrics.False_Positives
+  false_negatives:
+    _target_: corebehrt.modules.monitoring.metrics.False_Negatives

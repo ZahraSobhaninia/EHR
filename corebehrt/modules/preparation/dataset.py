@@ -249,11 +249,14 @@ class BinaryOutcomeDataset(Dataset):
 
     def __getitem__(self, index: int) -> dict:
         patient = self.patients[index]
-        attention_mask = torch.ones(
-            len(patient.concepts), dtype=torch.long
-        )  # Require attention mask for bi-gru head        
+        attention_mask = torch.ones(len(patient.concepts), dtype=torch.long)
+        
         if isinstance(patient.outcome, dict):
             target = torch.tensor(list(patient.outcome.values()), dtype=torch.float)
+            if index == 0:
+                import logging
+                logging.getLogger(__name__).info(f"[Sanity] target order: {list(patient.outcome.keys())}")
+                
         else:
             target = torch.tensor(patient.outcome, dtype=torch.float)
 
@@ -268,6 +271,5 @@ class BinaryOutcomeDataset(Dataset):
             "is_finetune": torch.tensor(True)
         }
         return sample
-
     def __len__(self):
         return len(self.patients)

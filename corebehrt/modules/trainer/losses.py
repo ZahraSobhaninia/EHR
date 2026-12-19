@@ -10,7 +10,8 @@ class FocalLoss(nn.Module):
         self.gamma = gamma
         self.reduction = reduction
         self.use_pos_weight = use_pos_weight
-        self.pos_weight = pos_weight
+        self.register_buffer("pos_weight", pos_weight) 
+
 
     def forward(self, logits, targets, pos_weight=None):
         targets = targets.float()

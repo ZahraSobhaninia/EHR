@@ -7,7 +7,8 @@ paths:
   exposure: 'exposure.csv'
   outcome: 'outcome.csv' 
 
-  cohort: "researcher_data:Zahra/062026/CoreBehrt_OOT/MDPS/2_Finetune/PNEUMONIA/Data/SelectCohort"  
+  #cohort: "researcher_data:Zahra/062026/CoreBehrt_OOT/MDPS/2_Finetune/UNPREADM/Data/SelectCohort"  
+  cohort: "researcher_data:Zahra/112026/CoreBehrt_OOT/MDPS/2_Finetune/DVT/Data/SelectCohort"
     
 selection:
   exclude_prior_outcomes: true # Exclude patients who had the outcome before index date
@@ -25,5 +26,3 @@ index_date: # if not provided we can use exposures to get the index dates
 cv_folds: 1 # can be set to 1 if only a simple train/val split is needed
 val_ratio: 0.2 # only used if cv_folds is set to 1
 test_ratio: 0.0 # can be set to 1 for test set creation only
-
-

@@ -157,17 +157,21 @@ class DatasetPreparer:
             patient_list.extend(batch_patient_list)
         logger.info(f"Number of patients: {len(patient_list)}")
         logger.info(f"[PatientList] Total patients constructed from tokenized: {len(patient_list)}")
+        
 
         data = PatientDataset(patients=patient_list)
 
         logger.info("Handling outcomes")
         if self.cfg.get("mode", "single_task") == "multi_task":
+            task_names = self.cfg.paths.get("outcome_names", None)
+            logger.info(f"[Outcomes] task_names order: {task_names}")
             binary_outcomes = get_multitask_binary_outcomes(
-                index_dates,
-                outcomes,
-                outcome_cfg.get("n_hours_start_follow_up", 0),
-                outcome_cfg.get("n_hours_end_follow_up", None),
-            )
+            index_dates,
+            outcomes,
+            outcome_cfg.get("n_hours_start_follow_up", 0),
+            outcome_cfg.get("n_hours_end_follow_up", None), 
+            task_names=task_names,
+        )
         else:
             binary_outcomes = get_binary_outcomes(
                 index_dates,
@@ -203,6 +207,13 @@ class DatasetPreparer:
             logger.info(f"Positive outcomes: {(binary_outcomes==1).sum()}")
                 
         data = data.assign_outcomes(binary_outcomes)
+        
+        # Sanity check
+        if isinstance(binary_outcomes, pd.DataFrame):
+            logger.info(f"[Sanity] binary_outcomes columns: {list(binary_outcomes.columns)}")
+            logger.info(f"[Sanity] cfg tasks: {self.cfg.get('tasks', None)}")
+            if data.patients:
+                logger.info(f"[Sanity] First patient outcome keys: {list(data.patients[0].outcome.keys())}")
 
         # Align index_dates with data patients
         valid_pids = set(p.pid for p in data.patients)

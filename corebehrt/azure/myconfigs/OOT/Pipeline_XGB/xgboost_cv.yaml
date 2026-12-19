@@ -6,7 +6,7 @@ paths:
 ## INPUTS
   prepared_data: "dummy"  
 ## OUTPUTS
-  model: "researcher_data:Zahra/062026/XGB_CV/MDPS/PRI/Train"       # Save model/outputs to this folder  
+  model: "researcher_data:Zahra/112026/XGB_OOT/CAR/Train/02"       # Save model/outputs to this folder  
 
 
 model:

@@ -4,15 +4,32 @@ logging:
 
 #SSSI
 #PNEUMONIA
+#UTI
+#UNPREOP
+#SEPSIS
+#SEPSHOCK
+#WOUND
+#MI
+#STROKE
+#DVT
+#OSSI
+#DSSI
+#PE
+#CAR
+#PPRUNPREOP
+#PPRUNPREADM
+
+#UNPREADM
 
 paths:
 ## INPUTS
-  prepared_data: "researcher_data:Zahra/062026/CoreBehrt_OOT/MDPS/2_Finetune/PNEUMONIA/Data/Finetunedata" 
+  #prepared_data: "researcher_data:Zahra/052026/CoreBehrt_OOT/MDPS/2_Finetune/Mortality/Data/Finetunedata"
+  prepared_data: "researcher_data:Zahra/112026/CoreBehrt_OOT/MDPS/2_Finetune/DVT/Data/Finetunedata"
   pretrain_model: "researcher_data:Zahra/052026/CoreBehrt_OOT/MDPS/1_Pretrain/Model" 
   # restart_model: ... # Use for restarting from checkpoint
       
 ## OUTPUTS
-  model: "researcher_data:Zahra/062026/CoreBehrt_OOT/MDPS/2_Finetune/PNEUMONIA/UniversalModel_1/05"  
+  model: "researcher_data:Zahra/112026/CoreBehrt_OOT/MDPS/2_Finetune/DVT/UniversalModel/05"  
           
   #runs: ./outputs/pretraining # Use for generating a new modeal folder
   
@@ -23,19 +40,17 @@ model:
     _target_: ehr2vec.model.heads.ClassifierGRU
     bidirectional: true
     
-
 trainer_args:
-  
   task: finetune
   save_representations: true
   save_labels: true
   representation_types: ["mean", "cls", "max", "last"]
  
-  loss_function: null    # ‌BCE
-    #_target_: corebehrt.modules.trainer.losses.FocalLoss
-    #alpha: 0.98   #0.98 for mortality(86:1)  0.9744->Bleed (1:38)  0.998->ARF(526)    0.998->PRI(1:44)
-    #gamma: 1   #2      
-    #use_pos_weight: true
+  loss_function: #null    # ‌BCE
+    _target_: corebehrt.modules.trainer.losses.FocalLoss
+    alpha: 0.99   #0.98 for mortality(86:1)  0.9744->Bleed (1:38)  0.998->ARF(526)    0.998->PRI(1:44)
+    gamma: 1   #2      
+    use_pos_weight: true
 
         
   sampler_function: 
@@ -43,8 +58,8 @@ trainer_args:
     #_target_: corebehrt.modules.trainer.utils.Sampling.effective_n_samples 
     #function to calculate sample weights. ----Possible options: inverse_sqrt and effective_n_samples
 
-  loss_weight_function: 
-    _target_: corebehrt.modules.trainer.utils.PositiveWeight.sqrt  
+  #loss_weight_function: 
+    #_target_: corebehrt.modules.trainer.utils.PositiveWeight.sqrt  
     #_target_: corebehrt.modules.trainer.utils.PositiveWeight.effective_n_samples 
     # function to calculate positive weights. Possible options: sqrt and effective_n_samples
 

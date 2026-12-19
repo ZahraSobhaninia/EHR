@@ -5,7 +5,8 @@ logging:
 paths:
   outcome: 'outcome.csv' # Outcome
     
-  prepared_data: "researcher_data:Zahra/062026/CoreBehrt_OOT/MDPS/2_Finetune/PNEUMONIA/Data/Finetunedata" 
+  #prepared_data: "researcher_data:Zahra/062026/CoreBehrt_OOT/MDPS/2_Finetune/UNPREADM/Data/Finetunedata" 
+  prepared_data: "researcher_data:Zahra/112026/CoreBehrt_OOT/MDPS/2_Finetune/DVT/Data/Finetunedata"
 
 data:
   type: "finetune"

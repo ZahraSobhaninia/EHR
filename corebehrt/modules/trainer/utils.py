@@ -7,22 +7,45 @@ from corebehrt.modules.setup.config import instantiate_function
 import logging
 logger = logging.getLogger(__name__)
 
-def get_sampler(cfg, outcomes: List[int]) -> Optional[WeightedRandomSampler]:
-    """Get sampler for training data.
-    If sampler_function is false or undefined, then no sampler is used.
-    If sample_weight_function is defined then the function is used to calculate the weights.
-    """
-    # multi-task: disable sampler
-    if len(outcomes) > 0 and isinstance(outcomes[0], dict):
-        return None
-    
+def get_sampler(cfg, outcomes) -> Optional[WeightedRandomSampler]:
     sampler_function = cfg.trainer_args.get("sampler_function")
-    if sampler_function:
-        label_weight = instantiate_function(sampler_function)(outcomes)
+    if not sampler_function:
+        logger.info("No sampler_function defined — skipping sampler")
+        return None
+
+    # multi-task
+    if len(outcomes) > 0 and isinstance(outcomes[0], dict):
+        logger.info("MTL mode — building per-task weighted sampler")
+        task_names = list(outcomes[0].keys())
+        all_weights = []
+        for task in task_names:
+            task_outcomes = [o[task] for o in outcomes]
+            if len(set(task_outcomes)) < 2:
+                logger.warning(f"Task '{task}' has only one class — skipping")
+                continue
+            task_weights = instantiate_function(sampler_function)(task_outcomes)
+            n_pos = sum(task_outcomes)
+            n_neg = len(task_outcomes) - n_pos
+            logger.info(f"Task '{task}': n_pos={n_pos}, n_neg={n_neg}, weight_pos={task_weights[next(i for i,o in enumerate(task_outcomes) if o==1)]:.2f}")
+            all_weights.append(task_weights)
+        if not all_weights:
+            logger.warning("No valid tasks found — skipping sampler")
+            return None
+        sample_weights = [max(w[i] for w in all_weights) for i in range(len(outcomes))]
+        logger.info(f"MTL sampler built — min_weight={min(sample_weights):.3f}, max_weight={max(sample_weights):.3f}")
         return WeightedRandomSampler(
-            weights=label_weight, num_samples=len(outcomes), replacement=True
+            weights=sample_weights, num_samples=len(outcomes), replacement=True
         )
-    return None
+
+    # single-task
+    logger.info("Single-task mode — building weighted sampler")
+    label_weight = instantiate_function(sampler_function)(outcomes)
+    n_pos = sum(outcomes)
+    n_neg = len(outcomes) - n_pos
+    logger.info(f"Single-task sampler: n_pos={n_pos}, n_neg={n_neg}")
+    return WeightedRandomSampler(
+        weights=label_weight, num_samples=len(outcomes), replacement=True
+    )
 
 
 def compute_labels(outcomes: List[int]) -> Dict[int, int]:

@@ -231,6 +231,7 @@ class MultiTaskHeadWithRelation(nn.Module):
         dropout: float = 0.1,
         mlp_hidden: int = 256,
         attn_heads: int = 1,
+        rare_tasks: list = None,
     ):
         super().__init__()
         assert hidden_size % 2 == 0, "Hidden size must be even for bidirectional GRU"
@@ -263,6 +264,13 @@ class MultiTaskHeadWithRelation(nn.Module):
 
         self.R = nn.Parameter(torch.zeros(n_tasks, n_tasks))
         self.register_buffer('eye_mask', 1 - torch.eye(n_tasks))
+        rare_mask = torch.zeros(n_tasks, n_tasks)
+        if rare_tasks:
+            for i, task in enumerate(tasks):
+                if task in rare_tasks:
+                    rare_mask[i] = 1
+            rare_mask.fill_diagonal_(0)
+        self.register_buffer('rare_mask', rare_mask)
 
     def init_from_correlation(self, corr_matrix):
         corr = corr_matrix.clone().float()
@@ -303,6 +311,8 @@ class MultiTaskHeadWithRelation(nn.Module):
 
         logits_base = torch.cat([self.task_mlps[task](x) for task in self.tasks], dim=1)
         R_masked = self.R * self.eye_mask.to(device)
+        if self.rare_mask.any():
+            R_masked = R_masked * self.rare_mask.to(device)
         probs_base = torch.sigmoid(logits_base)
         probs_final = probs_base + torch.matmul(probs_base, R_masked.T)
         probs_final = probs_final.clamp(1e-6, 1 - 1e-6)

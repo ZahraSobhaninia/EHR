@@ -35,3 +35,4 @@ example_data/
 *.pkl
 corebehrt/Myconfigs/CreateOutcome/temp/
 corebehrt/Myconfigs/CreateOutcome/temp_data/
+Results/

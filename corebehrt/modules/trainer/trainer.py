@@ -17,11 +17,11 @@ from corebehrt.modules.monitoring.metric_aggregation import (
 )
 from corebehrt.modules.setup.config import Config, instantiate_class
 from corebehrt.modules.trainer.freezing import freeze_bottom_layers, unfreeze_all_layers
-from corebehrt.modules.trainer.pcgrad import PCGrad
 from corebehrt.modules.trainer.utils import is_plateau
 yaml.add_representer(Config, lambda dumper, data: data.yaml_repr(dumper))
 
 from corebehrt.modules.explainability.explainability import get_token_groups, build_partition_tree
+
 
 BEST_MODEL_ID = 999  # For backwards compatibility
 DEFAULT_CHECKPOINT_FREQUENCY = 100
@@ -117,7 +117,20 @@ class EHRTrainer:
 
         if self.unfreeze_at_epoch is not None:
             self.log(f"Model will be unfrozen at epoch {self.unfreeze_at_epoch}")
+#### for freez all model
+        unexpected_trainable = [
+        name
+        for name, parameter in self.model.named_parameters()
+        if parameter.requires_grad
+        and not name.startswith("task_heads.")
+        ]
 
+        self.log(
+            "Trainable parameters outside task heads: "
+            f"{unexpected_trainable}"
+        )
+
+#####
     def _set_default_args(self, args):
         default_args = {
             "save_every_k_steps": float("inf"),
@@ -143,9 +156,13 @@ class EHRTrainer:
         self.stopping_metric = self.args.get("stopping_criterion", "val_loss")
 
         # Check if the specified metric is available in our metrics
+        base = self.stopping_metric.removeprefix("mean_")
         metric_exists = (
-            self.stopping_metric == "val_loss" or self.stopping_metric in self.metrics
+            self.stopping_metric == "val_loss"
+            or self.stopping_metric in self.metrics
+            or base in self.metrics
         )
+
         if not metric_exists:
             self.log(
                 f"WARNING: Specified stopping metric '{self.stopping_metric}' is not available in metrics. Falling back to 'val_loss'."
@@ -170,6 +187,8 @@ class EHRTrainer:
         dataloader = self.setup_training()
         self.log("Test validation before starting training")
         self.validate_and_log(0, [0], dataloader)
+
+
         for epoch in range(self.continue_epoch, self.args["epochs"]):
             self._train_epoch(epoch, dataloader)
             if self.stop_training:
@@ -209,7 +228,7 @@ class EHRTrainer:
             )
 
     def _train_step(self, batch: dict):
-        self.optimizer.zero_grad()
+        self.optimizer.zero_grad()   
         self.batch_to_device(batch)
 
         with torch.autocast(device_type=self.device.type, dtype=torch.bfloat16):
@@ -227,7 +246,7 @@ class EHRTrainer:
 
         if self.scheduler is not None:
             self.scheduler.step()
-
+        #self.optimizer.zero_grad()
     def _accumulate_metrics(self, metrics, step_loss, epoch_loss, step):
         """Accumulates the metrics"""
 
@@ -247,6 +266,7 @@ class EHRTrainer:
     ) -> None:
         val_loss, val_metrics = self._evaluate(epoch, mode="val")
         _, test_metrics = self._evaluate(epoch, mode="test")
+          
         if epoch == 1:  # for testing purposes/if first epoch is best
             self._save_checkpoint(
                 epoch,
@@ -262,9 +282,15 @@ class EHRTrainer:
             epoch, val_loss, val_metrics, epoch_loss, len(train_loop)
         )
 
-        current_metric_value = val_metrics.get(
-            self.stopping_metric, val_loss
-        )  # get the metric we monitor. Same as early stopping
+        if self.stopping_metric in val_metrics:
+            current_metric_value = val_metrics[self.stopping_metric]
+        else:
+            # val_loss: lower is better -> use -val_loss so that higher is always better
+            if self.stopping_metric != "val_loss":
+                self.log(
+                    f"Stopping metric '{self.stopping_metric}' not in validation metrics; using -val_loss"
+                )
+            current_metric_value = -val_loss
 
         if self._should_unfreeze_on_plateau(current_metric_value):
             self._unfreeze_model("Performance plateau detected!")
@@ -353,14 +379,19 @@ class EHRTrainer:
                 return True
         return False
 
+#    def _is_improvement(self, current_metric_value):
+#        """Returns True if the current metric value is an improvement over the best metric value"""
+#        if self.best_metric_value is None:
+#            return True
+#        if self.stopping_metric == "val_loss":
+#            return current_metric_value < self.best_metric_value
+#        else:
+#            return current_metric_value > self.best_metric_value
     def _is_improvement(self, current_metric_value):
-        """Returns True if the current metric value is an improvement over the best metric value"""
+        """Returns True if the current metric value is an improvement (higher is always better)"""
         if self.best_metric_value is None:
             return True
-        if self.stopping_metric == "val_loss":
-            return current_metric_value < self.best_metric_value
-        else:
-            return current_metric_value > self.best_metric_value
+        return current_metric_value > self.best_metric_value
 
     def _initialize_best_metric_value(self, current_metric_value: float) -> None:
         if not hasattr(self, "best_metric_value"):
@@ -490,13 +521,20 @@ class EHRTrainer:
                     v = func(outputs, batch)
                     metrics[f"{task}_{name}"] = v
                     self.log(f"{task}_{name}: {v}")
-      
-            # for each task, save curves and predictions separately
+
+                # for each task, save curves and predictions separately
                 save_curves(self.run_folder, task_logits, task_targets, epoch, f"{mode}_{task}")
                 save_curves(self.run_folder, task_logits, task_targets, BEST_MODEL_ID, f"{mode}_{task}")
                 save_predictions(self.run_folder, task_logits, task_targets, BEST_MODEL_ID, f"{mode}_{task}")
+
+            # mean over all tasks (used when stopping_criterion is e.g. mean_roc_auc)
+            for name in self.metrics:
+                vals = [metrics[f"{task}_{name}"] for task in task_names]
+                metrics[f"mean_{name}"] = sum(vals) / len(vals)
+                self.log(f"mean_{name}: {metrics[f'mean_{name}']}")
+
             save_metrics_to_csv(self.run_folder, metrics, epoch, mode)
-            save_metrics_to_csv(self.run_folder, metrics, BEST_MODEL_ID, mode)   
+            save_metrics_to_csv(self.run_folder, metrics, BEST_MODEL_ID, mode)
             return metrics
 
 
@@ -513,7 +551,7 @@ class EHRTrainer:
             save_predictions(self.run_folder, logits, targets, BEST_MODEL_ID, mode)
             save_curves(self.run_folder, logits, targets, BEST_MODEL_ID, mode)
             save_metrics_to_csv(self.run_folder, metrics, BEST_MODEL_ID, mode)
-            save_predictions(self.run_folder, logits, targets, BEST_MODEL_ID, mode)
+            
             return metrics
 
     def get_dataloader(self, dataset, mode) -> DataLoader:
@@ -524,10 +562,14 @@ class EHRTrainer:
             batchsize = self.args.get("test_batch_size", self.args["batch_size"])
         else:
             batchsize = self.args["batch_size"]
+
+        sampler = self.sampler if mode == "train" else None
+        shuffle = mode == "train" and sampler is None and self.args.get("shuffle", False)
         return DataLoader(
             dataset,
             batch_size=batchsize,
-            shuffle=False,
+            sampler=sampler,
+            shuffle=shuffle,
             collate_fn=self.args["collate_fn"],
         )
 
@@ -725,11 +767,13 @@ class EHRTrainer:
                     data["patient_ids"] = torch.cat(all_pids)
                 torch.save(data, os.path.join(save_dir, "gru_attention.pt"))
                 self.log(f"Attention saved → {save_dir}/gru_attention.pt")
-
+        
         if methods.get("shap", False):
-            self._run_integrated_gradients(cfg_exp, save_dir, dataloader)
-        if methods.get("partition_shap", False):          
+            self._run_shap(cfg_exp, save_dir, dataloader)
+        if methods.get("partition_shap", False):
             self._run_partition_shap(cfg_exp, save_dir, dataloader)
+        if methods.get("integrated_gradients", False):
+            self._run_integrated_gradients(cfg_exp, save_dir, dataloader)
 
     def _run_shap(self, cfg_exp, save_dir, dataloader) -> None:
         try:
@@ -828,167 +872,153 @@ class EHRTrainer:
             os.path.join(save_dir, "shap_values.pt"),
         )
         self.log(f"SHAP saved → {save_dir}/shap_values.pt")
+
+        #===================
     def _run_partition_shap(self, cfg_exp, save_dir, dataloader) -> None:
-        from corebehrt.modules.explainability.explainability import get_token_groups, build_partition_tree
-
-        shap_cfg = cfg_exp.shap if hasattr(cfg_exp, "shap") else {}
-        vocab_path = shap_cfg.get("vocab_path")
-        vocab = torch.load(vocab_path, map_location="cpu")
-        id_to_code = {v: k for k, v in vocab.items()}
-
-        # از همون padding/background/explain_data logic که _run_shap داره استفاده کن
-        # (همون all_concepts, background, explain_data که بالاتر ساخته میشن)
-
-        # فقط برای یک نمونه نمایشی، groups رو از background اولین sample بساز:
-        token_ids = background[0].tolist()
-        groups = get_token_groups(token_ids, id_to_code)
-        clustering = build_partition_tree(groups)
-
-        masker = shap.maskers.Partition(background, clustering=clustering)
-        explainer = shap.explainers.Partition(predict_fn, masker)  # همون predict_fn که _run_shap داره
-        shap_vals = explainer(explain_data, max_evals=shap_cfg.get("max_evals", 500))
-
-        torch.save(
-            {"shap_values": shap_vals},
-            os.path.join(save_dir, "partition_shap_values.pt"),
-        )
-        self.log(f"PartitionSHAP saved → {save_dir}/partition_shap_values.pt")
-        
-
-    def _run_integrated_gradients(self, cfg_exp, save_dir, dataloader) -> None:
         try:
-            from captum.attr import IntegratedGradients
+            import shap
             import numpy as np
         except ImportError:
-            self.log("captum not installed — run: pip install captum")
+            self.log("shap not installed — run: pip install shap")
             return
-
+        np.random.seed(42)
         shap_cfg = cfg_exp.shap if hasattr(cfg_exp, "shap") else {}
-        explain_all_positives = shap_cfg.get("explain_all_positives", True)
-        n_neg = shap_cfg.get("explain_negative_samples", 100)
+        n_neg = shap_cfg.get("explain_negative_samples", 200)
+        max_evals = shap_cfg.get("max_evals", 500)
+        per_task_cap = shap_cfg.get("per_task_cap", 100)  # حداکثر positive به ازای هر task
 
-        # ── 1. collect all data ──────────────────────────────────────────
-        all_concepts, all_ages, all_abspos, all_segments, all_masks, all_targets = [], [], [], [], [], []
+        task_names = self.cfg.get("tasks", None)
+
+        # ── 0. vocab ────────────────────────────────────────────────────
+        vocab_path = os.path.join(self.cfg.paths.test_data_dir, "vocabulary.pt")
+        self.log(f"Loading vocab from: {vocab_path}")
+        vocab = torch.load(vocab_path, map_location="cpu")
+        id_to_code = {v: k for k, v in vocab.items()}
+        pad_id = vocab.get("[PAD]", 0)
+
+        # ── 1. جمع‌آوری داده ─────────────────────────────────────────────
+        all_concepts, all_targets, first_batch = [], [], None
         for batch in dataloader:
-            all_concepts.append(batch["concept"].cpu())
-            all_ages.append(batch["age"].cpu())
-            all_abspos.append(batch["abspos"].cpu())
-            all_segments.append(batch["segment"].cpu())
-            all_masks.append(batch["attention_mask"].cpu())
-            all_targets.append(batch["target"].cpu())
+            if first_batch is None:
+                first_batch = {k: v.clone() for k, v in batch.items()}
+            all_concepts.append(batch["concept"].numpy())
+            all_targets.append(batch["target"].numpy())
 
         max_len = max(c.shape[1] for c in all_concepts)
+        all_concepts = [
+            np.pad(c, ((0, 0), (0, max_len - c.shape[1])), mode="constant")
+            for c in all_concepts
+        ]
+        concepts = np.concatenate(all_concepts)
+        targets = np.concatenate(all_targets)  # (n,) یا (n, n_tasks)
 
-        def pad_to(tensor, max_len, pad_val=0):
-            diff = max_len - tensor.shape[1]
-            if diff == 0:
-                return tensor
-            pad = torch.full((tensor.shape[0], diff), pad_val, dtype=tensor.dtype)
-            return torch.cat([tensor, pad], dim=1)
+        if task_names is None:
+            task_names = [f"task_{i}" for i in range(targets.shape[1])] if targets.ndim > 1 else ["outcome"]
 
-        concepts = torch.cat([pad_to(c, max_len, 0) for c in all_concepts])
-        ages     = torch.cat([pad_to(a, max_len, 0) for a in all_ages])
-        abspos   = torch.cat([pad_to(p, max_len, 0) for p in all_abspos])
-        segments = torch.cat([pad_to(s, max_len, 0) for s in all_segments])
-        masks    = torch.cat([pad_to(m, max_len, 0) for m in all_masks])
-        targets  = torch.cat(all_targets).view(-1)
-        # ── 2. select samples ───────────────────────────────────────────
-        pos_idx = (targets == 1).nonzero(as_tuple=True)[0]
-        neg_idx = (targets == 0).nonzero(as_tuple=True)[0]
+        # ── 2. نمونه‌گیری per-task (تضمین پوشش هر task) ──────────────────
+        selected_idx = set()
+        task_summary = {}
 
-        exp_pos = pos_idx if explain_all_positives else pos_idx[:shap_cfg.get("explain_positive_samples", len(pos_idx))]
-        neg_sample = neg_idx[torch.randperm(len(neg_idx))[:min(n_neg, len(neg_idx))]]
-        exp_idx = torch.cat([exp_pos, neg_sample])
+        if targets.ndim > 1:
+            for task_idx, task_name in enumerate(task_names):
+                pos_idx_task = np.where(targets[:, task_idx] == 1)[0]
+                cap = min(per_task_cap, len(pos_idx_task))
+                if cap > 0:
+                    chosen = np.random.choice(pos_idx_task, cap, replace=False)
+                    selected_idx.update(chosen.tolist())
+                task_summary[task_name] = int(cap)
+            row_has_pos = targets.sum(axis=1) > 0
+        else:
+            pos_idx = np.where(targets == 1)[0]
+            cap = min(per_task_cap, len(pos_idx))
+            chosen = np.random.choice(pos_idx, cap, replace=False) if cap > 0 else np.array([], dtype=int)
+            selected_idx.update(chosen.tolist())
+            task_summary["outcome"] = int(cap)
+            row_has_pos = targets == 1
 
-        self.log(f"IG — {len(exp_pos)} positives + {len(neg_sample)} negatives")
+        self.log("Per-task positive coverage:")
+        for t, c in task_summary.items():
+            self.log(f"  {t}: {c} patients")
 
-        # ── 3. detect single vs multi-task ──────────────────────────────
-        is_multitask = hasattr(self.model, "task_heads")
-        task_names   = self.cfg.get("tasks", ["outcome"]) if is_multitask else ["outcome"]
+        # negative sample جدا (یه بار برای کل)
+        neg_idx = np.where(~row_has_pos)[0]
+        neg_chosen = np.random.choice(neg_idx, min(n_neg, len(neg_idx)), replace=False)
+        selected_idx.update(neg_chosen.tolist())
 
-        # ── 4. forward function ─────────────────────────────────────────
-        self.model.train()
-        for module in self.model.modules():
-            if isinstance(module, torch.nn.Dropout):
-                module.eval()
-        emb_layer = self.model.embeddings
+        exp_idx = np.array(sorted(selected_idx))
+        self.log(f"Total unique patients to explain: {len(exp_idx)} (positives from all tasks + {len(neg_chosen)} negatives)")
 
-        def forward_fn(inputs_embeds, attention_mask, task_idx=0):
-    # match the forward function of the model, using inputs_embeds instead of input_ids 
-            batch_size = inputs_embeds.shape[0]
-            attn = attention_mask.expand(batch_size, -1)
-            fake_batch = {"attention_mask": attn}
-            with torch.autocast(device_type=self.device.type, dtype=torch.bfloat16):
-                outputs = self.model(fake_batch, inputs_embeds=inputs_embeds)
-                hidden  = outputs.last_hidden_state
-                if is_multitask:
-                    logits = self.model.task_heads[task_names[task_idx]](hidden, attn)
-                else:
-                    logits = self.model.cls(hidden, attn)
-            if logits.dim() > 1 and logits.shape[1] > 1:
-                return torch.sigmoid(logits[:, task_idx].float())
-            return torch.sigmoid(logits.float().view(-1))
-        # ── 5. run IG ───────────────────────────────────────────────────
-        results = {}
-        for task_idx, task_name in enumerate(task_names):
-            self.log(f"Running IG for task: {task_name}")
+        explain_data = concepts[exp_idx]
 
-            concept_attrs_list, age_attrs_list, abspos_attrs_list, segment_attrs_list = [], [], [], []
+        ref = {k: v[:1].to(self.device) for k, v in first_batch.items()}
+        fixed_len = ref["concept"].shape[1]
+        explain_data = explain_data[:, :fixed_len]
 
-            for i in get_tqdm(exp_idx):
-                i = i.item()
-                c = concepts[i:i+1].to(self.device)
-                a = ages[i:i+1].to(self.device)
-                p = abspos[i:i+1].to(self.device)
-                s = segments[i:i+1].to(self.device)
-                m = masks[i:i+1].to(self.device)
+        baseline = np.full((1, fixed_len), pad_id, dtype=explain_data.dtype)
 
-                emb = emb_layer(input_ids=c, segments=s, age=a, abspos=p)
-                baseline = torch.zeros_like(emb)
+        # ── 3. predict_fn (بدون تغییر — همه‌ی ۲۱ task با هم) ─────────────
+        def predict_fn(concept_array):
+            if concept_array.ndim == 1:
+                concept_array = concept_array.reshape(1, -1)
+            curr_len = concept_array.shape[1]
+            if curr_len < fixed_len:
+                concept_array = np.pad(concept_array, ((0, 0), (0, fixed_len - curr_len)), mode="constant")
+            else:
+                concept_array = concept_array[:, :fixed_len]
 
-                ig = IntegratedGradients(lambda e, m=m, t=task_idx: forward_fn(e, m, t))
-                attrs = ig.attribute(
-                    emb,
-                    baselines=baseline,
-                    n_steps=50,
-                ).squeeze(0).sum(-1).detach().cpu()
-
+            results = []
+            for i in range(0, len(concept_array), 32):
+                chunk = torch.tensor(concept_array[i:i+32], dtype=torch.long).to(self.device)
+                seq_len = chunk.shape[1]
+                b = {}
+                for k, v in ref.items():
+                    if v.dim() == 2:
+                        if v.shape[1] >= seq_len:
+                            b[k] = v.expand(len(chunk), -1)[:, :seq_len].clone()
+                        else:
+                            pad_size = seq_len - v.shape[1]
+                            pad = torch.zeros(1, pad_size, dtype=v.dtype, device=v.device)
+                            expanded = v.expand(len(chunk), -1)
+                            b[k] = torch.cat([expanded, pad.expand(len(chunk), -1)], dim=1)
+                    else:
+                        b[k] = v.expand(len(chunk)).clone()
+                b["concept"] = chunk
+                b["attention_mask"] = (chunk != pad_id).long()
                 with torch.no_grad():
-                    c_emb = emb_layer.concept_embeddings(c).squeeze(0).sum(-1).cpu().abs()
-                    a_emb = emb_layer.age_embeddings(a).squeeze(0).sum(-1).cpu().abs()
-                    p_emb = emb_layer.abspos_embeddings(p).squeeze(0).sum(-1).cpu().abs()
-                    s_emb = emb_layer.segment_embeddings(s).squeeze(0).sum(-1).cpu().abs()
-                    total = (c_emb + a_emb + p_emb + s_emb).clamp(min=1e-9)
+                    out = self.model(b)
+                probs = torch.sigmoid(out.logits).float().cpu().numpy()
+                if probs.ndim > 2:
+                    probs = probs.reshape(probs.shape[0], -1)
+                elif probs.ndim > 1 and probs.shape[-1] == 1:
+                    probs = probs.flatten()
+                results.append(probs)
+            return np.concatenate(results, axis=0)
 
-                concept_attrs_list.append((attrs * c_emb / total).numpy())
-                age_attrs_list.append((attrs * a_emb / total).numpy())
-                abspos_attrs_list.append((attrs * p_emb / total).numpy())
-                segment_attrs_list.append((attrs * s_emb / total).numpy())
+        # ── 4. حلقه per-patient (یه‌بار در کل، چون همه‌ی ۲۱ task با هم میاد) ──
+        self.log(f"Running PartitionSHAP — explain={len(explain_data)} patients (covers all {len(task_names)} tasks)")
 
-            results[task_name] = {
-                "concept_attributions":  np.stack(concept_attrs_list),
-                "age_attributions":      np.stack(age_attrs_list),
-                "abspos_attributions":   np.stack(abspos_attrs_list),
-                "segment_attributions":  np.stack(segment_attrs_list),
-            }
+        all_shap_vals = []
+        for row in get_tqdm(explain_data):
+            token_ids = row.tolist()
+            groups = get_token_groups(token_ids, id_to_code)
+            clustering = build_partition_tree(groups)
 
-        # ── 6. save ──────────────────────────────────────────────────────
-        results_tensor = {}
-        for task_name, res in results.items():
-            results_tensor[task_name] = {
-                k: torch.tensor(v) for k, v in res.items()
-            }
+            masker = shap.maskers.Partition(baseline, clustering=clustering)
+            explainer = shap.explainers.Partition(predict_fn, masker)
+            sv = explainer(row.reshape(1, -1), max_evals=max_evals)
+            all_shap_vals.append(np.array(sv.values[0]))
+
+        shap_array = np.stack(all_shap_vals)
 
         torch.save(
             {
-                "concepts":    concepts[exp_idx],
-                "ages":        ages[exp_idx],
-                "targets":     targets[exp_idx],
-                "patient_idx": exp_idx,
-                "task_names":  task_names,
-                "results":     results_tensor,
+                "shap_values": torch.tensor(shap_array),
+                "concepts": torch.tensor(explain_data),
+                "targets": torch.tensor(targets[exp_idx]),
+                "patient_idx": torch.tensor(exp_idx),
+                "task_names": task_names,
+                "task_summary": task_summary,
             },
-            os.path.join(save_dir, "ig_values.pt"),
+            os.path.join(save_dir, "partition_shap_values.pt"),
         )
-        self.log(f"IG saved → {save_dir}/ig_values.pt")
-        self.model.eval()
+        self.log(f"PartitionSHAP saved → {save_dir}/partition_shap_values.pt")

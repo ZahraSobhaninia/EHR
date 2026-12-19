@@ -1,0 +1,47 @@
+# evaluate_heldout_mt.yaml
+logging:
+  level: INFO
+  path: ./outputs/logs
+mode: multi_task
+tasks:
+  - Mortality
+  - ARF
+  - Bleed
+  - PRI
+  - UNPREADM
+  - SSSI
+  - PNEUMONIA
+  - SEPSIS
+  - UTI
+  - SEPSHOCK
+  - UNPREOP
+  - PPRUNPREADM
+  - CAR
+  - PE
+  - DSSI
+  - PPRUNPREOP
+  - OSSI
+  - DVT
+  - STROKE
+  - MI
+  - WOUND
+paths:
+  model: 'researcher_data:Zahra/062026/CoreBehrt_OOT/MultiTask_21/MDPS/2_Finetune/UniversalModel_2/01'
+  folds_dir: 'researcher_data:Zahra/062026/CoreBehrt_OOT/MultiTask_21/MDPS/2_Finetune/Data/PrepareData'
+  test_data_dir: 'researcher_data:Zahra/062026/CoreBehrt_OOT/MultiTask_21/MDPS/3_Heldout/Data/PrepareData'
+  predictions: 'researcher_data:Zahra/062026/CoreBehrt_OOT/MultiTask_21/MDPS/3_Heldout/Predictions/UniversalModel_2_shap/05'
+explainability:
+  enabled: true
+  methods:
+    partition_shap: true
+  shap:
+    max_evals: 100
+    explain_negative_samples: 200
+    per_task_cap: 200
+test_batch_size: 128
+return_embeddings: true
+metrics:
+  roc_auc:
+    _target_: sklearn.metrics.roc_auc_score
+  pr_auc:
+    _target_: sklearn.metrics.average_precision_score

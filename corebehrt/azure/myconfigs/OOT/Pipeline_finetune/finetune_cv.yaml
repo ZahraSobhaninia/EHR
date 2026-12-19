@@ -2,7 +2,8 @@ logging:
   level: INFO
   path: ./outputs/logs
 paths:
-  model: "researcher_data:Zahra/062026/CoreBehrt_OOT/MDPS/2_Finetune/PNEUMONIA/UniversalModel/02"
+  #model: "researcher_data:Zahra/062026/CoreBehrt_OOT/MDPS/2_Finetune/UNPREADM/UniversalModel/01"
+  model: "researcher_data:Zahra/112026/CoreBehrt_OOT/MDPS/2_Finetune/DVT/UniversalModel/01"
 evaluate: false
 
 model:
@@ -13,7 +14,7 @@ model:
 trainer_args:
   loss_function:
     _target_: corebehrt.modules.trainer.losses.FocalLoss
-    alpha: 0.98
+    alpha: 0.9
     gamma: 1
     use_pos_weight: true
 
