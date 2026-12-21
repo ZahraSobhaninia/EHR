@@ -133,18 +133,32 @@ class CorebehrtEncoder(ModernBertModel):
 
             # رویدادهای تاریخچه به توکن‌های تسک نگاه نمی‌کنند (مسیر GRU دقیقاً مثل baseline می‌ماند).
             # اگر task_token_interaction=false، توکن‌های تسک به هم هم نگاه نمی‌کنند (آزمایش کنترل).
-            attention_mask = self._build_task_token_masks(
-                inputs_embeds,
-                attention_mask,
-                n_task_tokens,
-                interaction=getattr(self, "task_token_interaction", True),
-            )
+            interaction = getattr(self, "task_token_interaction", True)
+            if hasattr(ModernBertModel, "_update_attention_mask"):
+                # transformers 4.x: ماسک داخل _update_attention_mask ساخته می‌شود (پایین‌تر override شده)
+                if self.config._attn_implementation == "flash_attention_2":
+                    raise ValueError(
+                        "Task tokens need attention masks, which flash_attention_2 does not use "
+                        "in ModernBERT (transformers 4.x). Use sdpa or eager."
+                    )
+                self._task_token_mask_info = (n_task_tokens, interaction)
+            else:
+                # transformers 5.x: ماسک‌ها را خودمان می‌سازیم و به صورت dict می‌دهیم
+                attention_mask = self._build_task_token_masks(
+                    inputs_embeds,
+                    attention_mask,
+                    n_task_tokens,
+                    interaction=interaction,
+                )
 
         #Attehtion operation:
         #The model looks at the whole sequence of events and decides which ones are important to focus
-        outputs = super().forward(
-            inputs_embeds=inputs_embeds, attention_mask=attention_mask, **kwargs
-        )
+        try:
+            outputs = super().forward(
+                inputs_embeds=inputs_embeds, attention_mask=attention_mask, **kwargs
+            )
+        finally:
+            self._task_token_mask_info = None
 
         # توکن‌های تسک را از خروجی جدا می‌کنیم تا بقیهٔ کد (GRU، trainer، ذخیرهٔ representation)
         # همان توالی قبلی با همان طول را ببیند.
@@ -225,7 +239,35 @@ class CorebehrtEncoder(ModernBertModel):
             global_attention_mask = make_attention_causal(global_attention_mask)
             sliding_window_mask = make_attention_causal(sliding_window_mask)
 
+        # توکن‌های تسک (فقط transformers 4.x؛ در 5.x این تابع صدا زده نمی‌شود)
+        info = getattr(self, "_task_token_mask_info", None)
+        if info is not None:
+            n_task_tokens, interaction = info
+            global_attention_mask = self._block_task_token_attention(
+                global_attention_mask, n_task_tokens, interaction
+            )
+            sliding_window_mask = self._block_task_token_attention(
+                sliding_window_mask, n_task_tokens, interaction
+            )
+
         return global_attention_mask, sliding_window_mask
+
+    @staticmethod
+    def _block_task_token_attention(mask, n_task_tokens, interaction):
+        """
+        ماسک additive نسخهٔ 4.x (صفر = مجاز، کمینهٔ عدد = بسته) با شکل (B, 1, N, N).
+          - همیشه: رویدادهای تاریخچه به توکن‌های تسک نگاه نمی‌کنند.
+          - اگر interaction=False: توکن‌های تسک مختلف هم به هم نگاه نمی‌کنند.
+        """
+        K = n_task_tokens
+        neg = torch.finfo(mask.dtype).min
+        mask = mask.clone()
+        mask[:, :, K:, :K] = neg
+        if not interaction:
+            off_diag = ~torch.eye(K, dtype=torch.bool, device=mask.device)
+            block = mask[:, :, :K, :K]
+            mask[:, :, :K, :K] = block.masked_fill(off_diag, neg)
+        return mask
     #global_attention_mask -> every token can attend to every other token (full attention)
     #sliding_window_mask -> each token can only attend to a fixed number of tokens before it (local attention)
  
