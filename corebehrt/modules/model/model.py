@@ -116,11 +116,90 @@ class CorebehrtEncoder(ModernBertModel):
                 age=batch[AGE_FEAT],
                 abspos=batch[ABSPOS_FEAT],
             )
+        # ---- توکن‌های تسک (اختیاری) ----
+        # اگر مدل پارامتر task_tokens داشته باشد، K توکن یادگرفتنی به اول توالی چسبانده می‌شود.
+        # این توکن‌ها در همهٔ لایه‌ها به تاریخچه و به هم attention می‌کنند.
+        task_tokens = getattr(self, "task_tokens", None)
+        n_task_tokens = 0
+        if task_tokens is not None:
+            n_task_tokens = task_tokens.shape[0]
+            B = inputs_embeds.shape[0]
+            prefix = task_tokens.unsqueeze(0).expand(B, -1, -1).to(inputs_embeds.dtype)
+            inputs_embeds = torch.cat([prefix, inputs_embeds], dim=1)  # (B, K+L, H)
+            prefix_mask = torch.ones(
+                B, n_task_tokens, dtype=attention_mask.dtype, device=attention_mask.device
+            )
+            attention_mask = torch.cat([prefix_mask, attention_mask], dim=1)  # (B, K+L)
+
+            # رویدادهای تاریخچه به توکن‌های تسک نگاه نمی‌کنند (مسیر GRU دقیقاً مثل baseline می‌ماند).
+            # اگر task_token_interaction=false، توکن‌های تسک به هم هم نگاه نمی‌کنند (آزمایش کنترل).
+            attention_mask = self._build_task_token_masks(
+                inputs_embeds,
+                attention_mask,
+                n_task_tokens,
+                interaction=getattr(self, "task_token_interaction", True),
+            )
+
         #Attehtion operation:
         #The model looks at the whole sequence of events and decides which ones are important to focus
-        return super().forward(
+        outputs = super().forward(
             inputs_embeds=inputs_embeds, attention_mask=attention_mask, **kwargs
         )
+
+        # توکن‌های تسک را از خروجی جدا می‌کنیم تا بقیهٔ کد (GRU، trainer، ذخیرهٔ representation)
+        # همان توالی قبلی با همان طول را ببیند.
+        if n_task_tokens > 0:
+            hidden = outputs.last_hidden_state
+            outputs.task_token_states = hidden[:, :n_task_tokens, :]  # (B, K, H)
+            outputs.last_hidden_state = hidden[:, n_task_tokens:, :]  # (B, L, H)
+        else:
+            outputs.task_token_states = None
+        return outputs
+    def _build_task_token_masks(self, inputs_embeds, attention_mask, n_task_tokens, interaction=True):
+        """
+        ماسک‌های full و sliding را مثل خود ModernBERT می‌سازد و بعد:
+          - همیشه: رویدادهای تاریخچه (سطرهای K به بعد) به توکن‌های تسک (ستون‌های 0..K-1) نگاه نمی‌کنند.
+            پس representation تاریخچه و مسیر GRU دقیقاً مثل مدل بدون توکن تسک است.
+          - اگر interaction=False: توکن‌های تسک مختلف هم به هم نگاه نمی‌کنند؛ هر کدام فقط
+            تاریخچه و خودش را می‌بیند.
+        خروجی یک dict است که ModernBertModel (transformers 5.x) مستقیم می‌پذیرد.
+        """
+        from transformers.masking_utils import (
+            create_bidirectional_mask,
+            create_bidirectional_sliding_window_mask,
+        )
+
+        mask_kwargs = {
+            "config": self.config,
+            "inputs_embeds": inputs_embeds,
+            "attention_mask": attention_mask,
+        }
+        B, N = attention_mask.shape
+        K = n_task_tokens
+        # True = اجازهٔ attention. قطر اصلی آزاد می‌ماند (هر توکن تسک به خودش نگاه می‌کند)
+        block = torch.ones(K, K, dtype=torch.bool, device=inputs_embeds.device)
+        block.fill_diagonal_(False)
+
+        masks = {}
+        for layer_type, fn in [
+            ("full_attention", create_bidirectional_mask),
+            ("sliding_attention", create_bidirectional_sliding_window_mask),
+        ]:
+            m = fn(**mask_kwargs)
+            if m is None:  # وقتی padding نیست، ممکن است ModernBERT ماسکی نسازد
+                m = torch.ones(B, 1, N, N, dtype=torch.bool, device=inputs_embeds.device)
+            if m.dtype != torch.bool:
+                raise ValueError(
+                    f"Unexpected mask dtype {m.dtype} (attn implementation "
+                    f"{self.config._attn_implementation}); no-interaction masking needs sdpa/eager."
+                )
+            m = m.clone()
+            m[:, :, K:, :K] = False              # تاریخچه → توکن تسک: بسته
+            if not interaction:
+                m[:, :, :K, :K] &= ~block        # توکن تسک → توکن تسک دیگر: بسته
+            masks[layer_type] = m
+        return masks
+
      # This is an internal function in the Transformer
     #forward()
     #↓
@@ -311,11 +390,33 @@ class CorebehrtForMultiTaskFineTuning(CorebehrtEncoder):
             )
             self.use_relation = True
         else:
+            self.use_relation = False
+
+        # ---- توکن‌های تسک ----
+        # use_task_tokens: false  → دقیقاً همان مدل قبلی (برای بارگذاری checkpointهای قدیمی هم سازگار است)
+        # use_task_tokens: true   → یک توکن یادگرفتنی برای هر تسک داخل Transformer
+        self.use_task_tokens = getattr(config, 'use_task_tokens', False)
+        if self.use_task_tokens and self.use_relation:
+            raise ValueError("use_task_tokens and use_relation cannot be used together.")
+        if self.use_task_tokens:
+            self.task_tokens = nn.Parameter(
+                torch.randn(len(task_names), config.hidden_size) * config.initializer_range
+            )
+            # true: توکن‌های تسک به هم نگاه می‌کنند | false: آزمایش کنترل، هر توکن فقط تاریخچه را می‌بیند
+            self.task_token_interaction = getattr(config, 'task_token_interaction', True)
+            logger.info(
+                f"[TASK TOKENS] enabled: {len(task_names)} task tokens of size {config.hidden_size}, "
+                f"interaction={self.task_token_interaction}"
+            )
+        else:
+            logger.info("[TASK TOKENS] disabled")
+
+        if not self.use_relation:
+            extra_dim = config.hidden_size if self.use_task_tokens else 0
             self.task_heads = nn.ModuleDict({
-                task: FineTuneHead(hidden_size=config.hidden_size)
+                task: FineTuneHead(hidden_size=config.hidden_size, extra_dim=extra_dim)
                 for task in task_names
             })
-            self.use_relation = False
 
         pos_weights = getattr(config, 'pos_weights', {})
         loss_fct_cfg = getattr(config, 'loss_function', None)
@@ -475,6 +576,7 @@ class CorebehrtForMultiTaskFineTuning(CorebehrtEncoder):
     def forward(self, batch: dict, **kwargs):
         outputs = super().forward(batch, **kwargs)
         sequence_output = outputs[0]
+        task_states = outputs.task_token_states  # خروجی توکن‌های تسک (B, K, H) یا None
 
         if self.use_relation:
             outputs.logits = self.cls(sequence_output, batch[ATTENTION_MASK])
@@ -502,14 +604,20 @@ class CorebehrtForMultiTaskFineTuning(CorebehrtEncoder):
                 adapter_outputs[task] = self.adapters[task](cls_orig) + cls_orig  # residual
 
             all_logits = {}
-            for task in self.task_names:
+            for i, task in enumerate(self.task_names):
+                # خروجی توکن تسک i (اگر فعال باشد) کنار x به MLP همان تسک می‌رود
+                task_vec = task_states[:, i, :] if task_states is not None else None
                 if task in adapter_outputs:
-           
+
                     adapted_seq = sequence_output.clone()
                     adapted_seq[:, 0, :] = adapter_outputs[task]
-                    all_logits[task] = self.task_heads[task](adapted_seq, batch[ATTENTION_MASK])
+                    all_logits[task] = self.task_heads[task](
+                        adapted_seq, batch[ATTENTION_MASK], task_vec=task_vec
+                    )
                 else:
-                    all_logits[task] = self.task_heads[task](sequence_output, batch[ATTENTION_MASK])
+                    all_logits[task] = self.task_heads[task](
+                        sequence_output, batch[ATTENTION_MASK], task_vec=task_vec
+                    )
 
             outputs.logits = torch.stack(
                 [all_logits[task] for task in self.task_names], dim=1

@@ -12,12 +12,15 @@ class ClassifierGRU_AttnMLP(nn.Module):
         dropout: float = 0.1,
         mlp_hidden: int = 256,
         attn_heads: int = 1,
+        extra_dim: int = 0,
     ):
         super().__init__()
         assert hidden_size % 2 == 0, "Hidden size must be even for bidirectional GRU"
         self.hidden_size = hidden_size
         self.bidirectional = bidirectional
         self.h = hidden_size // 2 if bidirectional else hidden_size
+        # extra_dim > 0: یک بردار اضافه (خروجی توکن تسک) کنار x به MLP داده می‌شود
+        self.extra_dim = extra_dim
 
         self.gru = nn.GRU(
             input_size=hidden_size,
@@ -33,13 +36,13 @@ class ClassifierGRU_AttnMLP(nn.Module):
         self.attn_dropout = nn.Dropout(dropout)
 
         self.mlp = nn.Sequential(
-            nn.Linear(self.out_dim, mlp_hidden),
+            nn.Linear(self.out_dim + extra_dim, mlp_hidden),
             nn.GELU(),
             nn.Dropout(dropout),
             nn.Linear(mlp_hidden, 1),
         )
 
-    def forward(self, hidden_states, attention_mask, return_attention=False, **_):
+    def forward(self, hidden_states, attention_mask, return_attention=False, task_vec=None, **_):
         lengths_cpu = attention_mask.sum(dim=1).to(torch.long).cpu()
         safe_lengths = torch.clamp(lengths_cpu, min=1)
 
@@ -76,6 +79,11 @@ class ClassifierGRU_AttnMLP(nn.Module):
 
         context = torch.einsum("bth,btd->bhd", attn_weights, out)  # (B, heads, out_dim)
         x = context.mean(dim=1)  # (B, out_dim)
+
+        if self.extra_dim > 0:
+            if task_vec is None:
+                raise ValueError("extra_dim > 0 but no task_vec was given to the head.")
+            x = torch.cat([x, task_vec.to(x.dtype)], dim=-1)  # (B, out_dim + extra_dim)
 
         logits = self.mlp(x)
         if return_attention:
@@ -133,12 +141,15 @@ class BiGRU(torch.nn.Module):
         return x
 
 class FineTuneHead(torch.nn.Module):
-    def __init__(self, hidden_size: int):
+    def __init__(self, hidden_size: int, extra_dim: int = 0):
         super().__init__()
-        self.pool = ClassifierGRU_AttnMLP(hidden_size)
+        self.pool = ClassifierGRU_AttnMLP(hidden_size, extra_dim=extra_dim)
 
-    def forward(self, hidden_states, attention_mask, return_attention=False, **_):
-        return self.pool(hidden_states, attention_mask, return_attention=return_attention)
+    def forward(self, hidden_states, attention_mask, return_attention=False, task_vec=None, **_):
+        return self.pool(
+            hidden_states, attention_mask,
+            return_attention=return_attention, task_vec=task_vec,
+        )
     
 class MultiTaskHead(nn.Module):
     def __init__(
