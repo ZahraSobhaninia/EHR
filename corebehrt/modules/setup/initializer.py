@@ -90,9 +90,12 @@ class Initializer:
 
     def initialize_optimizer(self, model):
         """Initialize optimizer from checkpoint or from scratch."""
+        opt_cfg = dict(self.cfg.optimizer)
+        new_params_lr = opt_cfg.pop("new_params_lr", None)
+        params = self._get_param_groups(model, opt_cfg["lr"], new_params_lr)
         if self.checkpoint:
             logger.info("Loading AdamW optimizer from checkpoint")
-            optimizer = AdamW(model.parameters(), **self.cfg.optimizer)
+            optimizer = AdamW(params, **opt_cfg)
             try:
                 self.optimizer_state_dic_to_device(self.checkpoint["optimizer_state_dict"])
                 optimizer.load_state_dict(self.checkpoint["optimizer_state_dict"])
@@ -105,7 +108,35 @@ class Initializer:
             return optimizer
         else:
             logger.info("Initializing new AdamW optimizer")
-            return AdamW(model.parameters(), **self.cfg.optimizer)
+            return AdamW(params, **opt_cfg)
+
+    @staticmethod
+    def _get_param_groups(model, lr, new_params_lr=None):
+        """
+        Without new_params_lr: all parameters, one learning rate (original behaviour).
+        With new_params_lr: two parameter groups
+          - pretrained (embeddings, Transformer layers, final_norm): lr
+          - new, randomly initialized (task heads, task tokens, ...): new_params_lr
+        """
+        if new_params_lr is None:
+            return model.parameters()
+        pretrained_prefixes = ("embeddings.", "layers.", "final_norm.")
+        pretrained, new, new_modules = [], [], set()
+        for name, p in model.named_parameters():
+            if name.startswith(pretrained_prefixes):
+                pretrained.append(p)
+            else:
+                new.append(p)
+                new_modules.add(name.split(".")[0])
+        logger.info(
+            f"[OPTIMIZER] pretrained params: {sum(p.numel() for p in pretrained)} (lr={lr}) | "
+            f"new params: {sum(p.numel() for p in new)} (lr={new_params_lr}) "
+            f"from {sorted(new_modules)}"
+        )
+        return [
+            {"params": pretrained, "lr": lr},
+            {"params": new, "lr": new_params_lr},
+        ]
 
     def initialize_scheduler(self, optimizer):
         """Initialize scheduler from checkpoint or from scratch."""
