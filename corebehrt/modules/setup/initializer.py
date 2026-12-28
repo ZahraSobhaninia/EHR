@@ -92,7 +92,8 @@ class Initializer:
         """Initialize optimizer from checkpoint or from scratch."""
         opt_cfg = dict(self.cfg.optimizer)
         new_params_lr = opt_cfg.pop("new_params_lr", None)
-        params = self._get_param_groups(model, opt_cfg["lr"], new_params_lr)
+        task_tokens_lr = opt_cfg.pop("task_tokens_lr", None)
+        params = self._get_param_groups(model, opt_cfg["lr"], new_params_lr, task_tokens_lr)
         if self.checkpoint:
             logger.info("Loading AdamW optimizer from checkpoint")
             optimizer = AdamW(params, **opt_cfg)
@@ -111,32 +112,45 @@ class Initializer:
             return AdamW(params, **opt_cfg)
 
     @staticmethod
-    def _get_param_groups(model, lr, new_params_lr=None):
+    def _get_param_groups(model, lr, new_params_lr=None, task_tokens_lr=None):
         """
-        Without new_params_lr: all parameters, one learning rate (original behaviour).
-        With new_params_lr: two parameter groups
+        Without new_params_lr and task_tokens_lr: all parameters, one learning rate
+        (original behaviour).
+        Otherwise up to three parameter groups:
           - pretrained (embeddings, Transformer layers, final_norm): lr
-          - new, randomly initialized (task heads, task tokens, ...): new_params_lr
+          - task tokens: task_tokens_lr (if not given: new_params_lr, else lr)
+          - other new, randomly initialized params (task heads, ...): new_params_lr (if not given: lr)
         """
-        if new_params_lr is None:
+        if new_params_lr is None and task_tokens_lr is None:
             return model.parameters()
+        other_new_lr = new_params_lr if new_params_lr is not None else lr
+        tokens_lr = task_tokens_lr if task_tokens_lr is not None else other_new_lr
+
         pretrained_prefixes = ("embeddings.", "layers.", "final_norm.")
-        pretrained, new, new_modules = [], [], set()
+        pretrained, tokens, other_new, other_modules = [], [], [], set()
         for name, p in model.named_parameters():
             if name.startswith(pretrained_prefixes):
                 pretrained.append(p)
+            elif name == "task_tokens":
+                tokens.append(p)
             else:
-                new.append(p)
-                new_modules.add(name.split(".")[0])
+                other_new.append(p)
+                other_modules.add(name.split(".")[0])
+        if task_tokens_lr is not None and not tokens:
+            logger.warning("[OPTIMIZER] task_tokens_lr is set but the model has no task tokens (use_task_tokens: false)")
+
+        n = lambda ps: sum(p.numel() for p in ps)
         logger.info(
-            f"[OPTIMIZER] pretrained params: {sum(p.numel() for p in pretrained)} (lr={lr}) | "
-            f"new params: {sum(p.numel() for p in new)} (lr={new_params_lr}) "
-            f"from {sorted(new_modules)}"
+            f"[OPTIMIZER] pretrained params: {n(pretrained)} (lr={lr}) | "
+            f"task tokens: {n(tokens)} (lr={tokens_lr}) | "
+            f"other new params: {n(other_new)} (lr={other_new_lr}) from {sorted(other_modules)}"
         )
-        return [
+        groups = [
             {"params": pretrained, "lr": lr},
-            {"params": new, "lr": new_params_lr},
+            {"params": tokens, "lr": tokens_lr},
+            {"params": other_new, "lr": other_new_lr},
         ]
+        return [g for g in groups if g["params"]]
 
     def initialize_scheduler(self, optimizer):
         """Initialize scheduler from checkpoint or from scratch."""
