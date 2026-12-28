@@ -1,0 +1,56 @@
+# evaluate_mt_tasktokens.yaml
+# IMPORTANT: the task list below must be in EXACTLY the same order as in the finetune
+# config (finetune_mt_21.yaml). Task tokens are matched to tasks by position.
+logging:
+  level: INFO
+  path: ./outputs/logs
+
+mode: multi_task
+
+tasks:
+  - Mortality
+  - ARF
+  - Bleed
+  - PRI
+  - UNPREADM
+  - SSSI
+  - PNEUMONIA
+  - SEPSIS
+  - UTI
+  - SEPSHOCK
+  - UNPREOP
+  - PPRUNPREADM
+  - PPRUNPREOP
+  - OSSI
+  - PE
+  - DSSI
+  - DVT
+  - STROKE
+  - MI
+  - WOUND
+  - CAR
+
+#methods:
+#  shap: true
+#  partition_shap: true
+
+#shap:
+#  vocab_path: "Zahra/052026/CoreBehrt_OOT/MDPS/3_Holdout/ARF/Data/Holdout_Data/vocabulary.pt"
+#  max_evals: 500
+
+
+paths:
+  model: 'researcher_data:Zahra/122026/CoreBehrt_OOT/MultiTask_21/MDPS/2_Finetune/BaseModelB/01'
+  folds_dir: 'researcher_data:Zahra/112026/CoreBehrt_OOT/MultiTask_21/MDPS/2_Finetune/Data/PrepareData'
+  test_data_dir: 'researcher_data:Zahra/112026/CoreBehrt_OOT/MultiTask_21/MDPS/3_Heldout/Data/PrepareData'
+  predictions: 'researcher_data:Zahra/122026/CoreBehrt_OOT/MultiTask_21/MDPS/3_Heldout/Predictions/BaseModelB/01_fixedorder'
+
+
+test_batch_size: 128
+return_embeddings: true
+
+metrics:
+  roc_auc:
+    _target_: sklearn.metrics.roc_auc_score
+  pr_auc:
+    _target_: sklearn.metrics.average_precision_score

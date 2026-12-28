@@ -46,6 +46,7 @@ def add_parser(subparsers) -> None:
             "finetune_cv",
             "prepare_training_data",
             "evaluate_finetune",
+            "extract_head_vectors",
             "xgboost_cv",
             "evaluate_xgboost",
         },

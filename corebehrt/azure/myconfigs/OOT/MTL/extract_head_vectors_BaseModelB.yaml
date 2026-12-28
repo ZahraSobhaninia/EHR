@@ -1,0 +1,41 @@
+# extract_head_vectors_BaseModelB.yaml
+# Saves, for every patient, the 21 head vectors (input of each task MLP), logits and labels
+# of the fine-tuned BaseModelB, for train / val / held-out. Read-only: nothing is trained.
+logging:
+  level: INFO
+  path: ./outputs/logs
+
+mode: multi_task
+
+# Same order as the finetune config (finetune_mt_21.yaml)
+tasks:
+  - Mortality
+  - ARF
+  - Bleed
+  - PRI
+  - UNPREADM
+  - SSSI
+  - PNEUMONIA
+  - SEPSIS
+  - UTI
+  - SEPSHOCK
+  - UNPREOP
+  - PPRUNPREADM
+  - PPRUNPREOP
+  - OSSI
+  - PE
+  - DSSI
+  - DVT
+  - STROKE
+  - MI
+  - WOUND
+  - CAR
+
+fold: 1
+batch_size: 256
+
+paths:
+  model: 'researcher_data:Zahra/112026/CoreBehrt_OOT/MultiTask_21/MDPS/2_Finetune/BaseModelB/01'
+  folds_dir: 'researcher_data:Zahra/112026/CoreBehrt_OOT/MultiTask_21/MDPS/2_Finetune/Data/PrepareData'
+  test_data_dir: 'researcher_data:Zahra/112026/CoreBehrt_OOT/MultiTask_21/MDPS/3_Heldout/Data/PrepareData'
+  predictions: 'researcher_data:Zahra/122026/CoreBehrt_OOT/MultiTask_21/MDPS/4_HeadVectors/BaseModelB_01'
